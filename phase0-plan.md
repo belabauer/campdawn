@@ -1,4 +1,4 @@
-# Phase 0 implementation plan
+# campdawn Phase 0 implementation plan
 
 Dec 3, 2026 · updated: sun overlay prototype added to step 1
 
@@ -21,7 +21,7 @@ Phase 0 is three steps, each answering one question. Together they decide whethe
 One small repository, one web app that grows through the three steps.
 
 ```
-terrain-sun/
+campdawn/
   README.md  LICENSE-MIT  LICENSE-APACHE
   config/sources.json     data source addresses
   src/

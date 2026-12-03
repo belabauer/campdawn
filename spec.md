@@ -1,10 +1,10 @@
-# Terrain-Aware Sunrise/Sunset App — Spec
+# campdawn — Spec
 
 Dec 3, 2026 · Draft v0.2 — the sun overlay moved forward into Phase 0 as a prototype
 
 ## Overview
 
-The app tells a camper when direct sun actually reaches their spot, given the surrounding terrain, not the textbook sunrise and sunset for a flat horizon. In a deep valley the difference can be an hour or more at each end of the day. It is a web app installed from the browser (no app store), works fully offline once an area has been downloaded, covers the United States first, and is open source.
+campdawn tells a camper when direct sun actually reaches their spot, given the surrounding terrain, not the textbook sunrise and sunset for a flat horizon. In a deep valley the difference can be an hour or more at each end of the day. It is a web app installed from the browser (no app store), works fully offline once an area has been downloaded, covers the United States first, and is open source.
 
 **Goals**
 

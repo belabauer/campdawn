@@ -1,4 +1,4 @@
-# Build plan: milestones 1–5
+# campdawn build plan: milestones 1–5
 
 Dec 3, 2026 · updated: the sun overlay prototype and some engine work were done in Phase 0
 

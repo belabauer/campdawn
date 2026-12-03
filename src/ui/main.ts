@@ -161,7 +161,7 @@ async function setPoint(p: Point) {
   marker.setLngLat([p.lon, p.lat]).addTo(map);
   ($('coord') as HTMLInputElement).value = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
   writeHash();
-  try { localStorage.setItem('terrain-sun:last', JSON.stringify({ lat: p.lat, lon: p.lon })); } catch { /* storage unavailable */ }
+  try { localStorage.setItem('campdawn:last', JSON.stringify({ lat: p.lat, lon: p.lon })); } catch { /* storage unavailable */ }
   showError(null);
   showProgress('Loading elevation…');
   const horizonDone = client.horizon(p.lat, p.lon, EYE_HEIGHT, (m) => showProgress(m));
@@ -388,15 +388,15 @@ function readHash(): { lat: number; lon: number; date?: string } | null {
 }
 function readSaved(): { lat: number; lon: number } | null {
   try {
-    const v = JSON.parse(localStorage.getItem('terrain-sun:last') ?? 'null');
+    const v = JSON.parse(localStorage.getItem('campdawn:last') ?? 'null');
     return v && Number.isFinite(v.lat) && Number.isFinite(v.lon) ? v : null;
   } catch { return null; }
 }
 function readPref(k: string, d: string): string {
-  try { return localStorage.getItem(`terrain-sun:${k}`) ?? d; } catch { return d; }
+  try { return localStorage.getItem(`campdawn:${k}`) ?? d; } catch { return d; }
 }
 function writePref(k: string, v: string) {
-  try { localStorage.setItem(`terrain-sun:${k}`, v); } catch { /* storage unavailable */ }
+  try { localStorage.setItem(`campdawn:${k}`, v); } catch { /* storage unavailable */ }
 }
 function writeHash() {
   if (!state.point) return;

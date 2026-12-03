@@ -1,4 +1,4 @@
-# Terrain Sun
+# campdawn
 
 When does direct sun actually reach a spot, given the surrounding terrain? A browser app with a USGS topo map, terrain-aware sunrise and sunset next to the flat-horizon times, sun windows, and a 360° horizon chart. See [spec.md](spec.md) and [phase0-plan.md](phase0-plan.md).
 
