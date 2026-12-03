@@ -149,3 +149,37 @@ export function installTip(): string | null {
       return null;
   }
 }
+
+const OR_TAP = 'Or tap the map to place the pin yourself.';
+
+/**
+ * A plain explanation of why "Use my location" failed, with where to fix it on
+ * this device. Browser messages ("User denied Geolocation", "Origin does not
+ * have permission…") say little, and the setting to change differs per device.
+ */
+/** Whether a location failure is best answered by installing (iPhone, in the browser, blocked). */
+export function locationNeedsInstall(err: { code: number } | null): boolean {
+  return !!err && err.code === 1 && !isInstalled() && platform().startsWith('ios');
+}
+
+export function locationErrorMessage(err: { code: number } | null): string {
+  if (!err) return `This browser has no location service. ${OR_TAP}`;
+  if (err.code === 2) return `Your device couldn't work out where you are. Check that Location Services (Location on Android) are on; indoors, GPS can need a window or a minute. ${OR_TAP}`;
+  if (err.code === 3) return `Finding your position took too long. Try again, ideally with a view of the sky. ${OR_TAP}`;
+  // code 1: permission denied
+  const installed = isInstalled();
+  switch (platform()) {
+    case 'ios-safari':
+      return installed
+        ? `campdawn isn't allowed to use your location. On the iPhone, open Settings → Privacy & Security → Location Services: it must be on, and Safari Websites set to "While Using the App". ${OR_TAP}`
+        : `Safari isn't sharing your location with this page. Add campdawn to your Home Screen: the installed app asks for your location itself, and also works offline. To use it in Safari instead, tap aA in the address bar → Website Settings → Location → Allow. ${OR_TAP}`;
+    case 'ios-other':
+      return `This browser isn't sharing your location with this page. Add campdawn to your Home Screen: the installed app asks for your location itself, and also works offline. To use it in this browser instead, open Settings → Privacy & Security → Location Services and set your browser to "While Using the App". ${OR_TAP}`;
+    case 'android':
+      return installed
+        ? `campdawn isn't allowed to use your location. Long-press the campdawn icon → App info → Permissions → Location → Allow, and check that Location is on in quick settings. ${OR_TAP}`
+        : `Location is blocked for this site. Tap the icon at the left of the address bar → Permissions → Location → Allow, and check that Location is on in quick settings. ${OR_TAP}`;
+    default:
+      return `Your browser is blocking location for this site. Allow it in the site settings (the icon at the left of the address bar), and check that location is on for your computer. ${OR_TAP}`;
+  }
+}

@@ -14,7 +14,7 @@ import { renderHorizonChart, renderStrip } from './chart.ts';
 import { registerTopoProtocol, TOPO_TILES } from './tiles.ts';
 import { setupOffline, refreshAreas } from './offline.ts';
 import { colourise, fmtDur, hideOnMap, N_BANDS, showOnMap, STEPS_MIN, type Colourised, type OverlayMode } from './sun-layer.ts';
-import { openHelp, setupHelp } from './help.ts';
+import { locationErrorMessage, locationNeedsInstall, openHelp, setupHelp } from './help.ts';
 import { addButtons, addOverlayChip, closeTapBubble, LegendBar, showTapBubble } from './map-ui.ts';
 import { refreshSheet, setSheet, setupSheet } from './sheet.ts';
 
@@ -129,7 +129,7 @@ map.on('click', (e) => {
 
 // ---------- Controls ----------
 function locateMe() {
-  if (!('geolocation' in navigator)) return showError('This browser has no location service.');
+  if (!('geolocation' in navigator)) return showError(locationErrorMessage(null));
   showProgress('Getting your location…');
   navigator.geolocation.getCurrentPosition(
     (pos) => {
@@ -137,7 +137,17 @@ function locateMe() {
       map.flyTo({ center: [p.lon, p.lat], zoom: Math.max(map.getZoom(), 13) });
       setPoint(p);
     },
-    (err) => { showProgress(null); showError(`Location unavailable: ${err.message}`); },
+    (err) => {
+      showProgress(null);
+      console.warn('Location failed', err.code, err.message);
+      showError(locationErrorMessage(err));
+      if (locationNeedsInstall(err)) {
+        const how = document.createElement('button');
+        how.type = 'button'; how.className = 'linkish'; how.textContent = 'How to install';
+        how.onclick = () => openHelp('install');
+        $('error').append(' ', how);
+      }
+    },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 },
   );
 }

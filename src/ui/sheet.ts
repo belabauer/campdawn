@@ -94,6 +94,20 @@ export function setupSheet(m: MlMap): void {
     setSheet(best);
   });
 
+  // Anything above the peek line that appears or changes size (the update line, an
+  // error, progress, the date picker) moves the line: keep the peek height in step.
+  let queued = false;
+  const ro = new ResizeObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => { queued = false; refreshSheet(); });
+  });
+  const peekEnd = document.getElementById('peek-end')!;
+  for (const el of Array.from(panel.children)) {
+    if (el === peekEnd) break;
+    if (el !== handle) ro.observe(el);
+  }
+
   // Tapping the times while peeking opens the details.
   document.getElementById('result')!.addEventListener('click', () => { if (narrow.matches && state === 'peek') setSheet('half'); });
 
