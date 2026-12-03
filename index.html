@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0f1115" />
+    <title>Terrain Sun</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="map" aria-label="Map"></div>
+      <aside id="panel">
+        <header class="bar">
+          <h1>Terrain Sun</h1>
+          <button id="locate" class="btn">Use my location</button>
+        </header>
+        <form id="coord-form" class="row">
+          <input id="coord" class="input" inputmode="decimal" autocomplete="off" placeholder="lat, lon — or tap the map" aria-label="Coordinates" />
+          <button class="btn" type="submit">Go</button>
+        </form>
+        <div class="row dates" role="group" aria-label="Date">
+          <button class="chip" data-day="0">Today</button>
+          <button class="chip" data-day="1">Tomorrow</button>
+          <input id="date" class="input" type="date" aria-label="Pick a date" />
+        </div>
+
+        <div id="progress" class="progress" hidden></div>
+        <div id="error" class="error" hidden></div>
+
+        <section id="empty" class="empty">
+          <p>Tap a spot on the map, or use your location, to see when direct sun actually reaches it and when it leaves — taking the surrounding terrain into account.</p>
+        </section>
+
+        <section id="result" hidden>
+          <div id="place" class="place"></div>
+          <div class="times">
+            <div class="time-card">
+              <div class="label">Sun reaches you</div>
+              <div class="big" id="rise">--:--</div>
+              <div class="sub" id="rise-sub"></div>
+            </div>
+            <div class="time-card">
+              <div class="label">Sun leaves you</div>
+              <div class="big" id="set">--:--</div>
+              <div class="sub" id="set-sub"></div>
+            </div>
+          </div>
+          <div id="strip" class="strip"></div>
+          <div id="windows" class="windows"></div>
+
+          <h2>Horizon</h2>
+          <div class="chart-wrap"><svg id="chart" role="img" aria-label="Horizon chart"></svg></div>
+          <div id="readout" class="readout">Move over the chart to read the skyline.</div>
+          <ul id="hints" class="hints"></ul>
+          <div id="status" class="status"></div>
+        </section>
+
+        <footer class="foot">
+          Elevation and basemap: USGS 3DEP and The National Map (public domain). Bare-earth model: trees and buildings are not included.
+        </footer>
+      </aside>
+    </div>
+    <script type="module" src="/src/ui/main.ts"></script>
+  </body>
+</html>

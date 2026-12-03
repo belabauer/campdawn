@@ -1,0 +1,27 @@
+{
+  "_comment": "Public data-source addresses. Kept in config so they can be swapped (e.g. Copernicus outside the US) without code changes.",
+  "dem": {
+    "usgs13": {
+      "label": "USGS 3DEP 1/3 arc-second",
+      "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/{tile}/USGS_13_{tile}.tif",
+      "baseResArcSec": 0.3333333333333333
+    },
+    "usgs1": {
+      "label": "USGS 3DEP 1 arc-second",
+      "url": "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/1/TIFF/current/{tile}/USGS_1_{tile}.tif",
+      "baseResArcSec": 1
+    }
+  },
+  "_tiers": "Elevation is read in rings around the point: the finest data close by, coarser overviews further out. overview = COG overview level (each level halves resolution). reuseMarginKm = extra area loaded so nearby follow-up queries reuse the data.",
+  "tiers": [
+    { "name": "near", "source": "usgs13", "overview": 0, "radiusKm": 5, "reuseMarginKm": 1 },
+    { "name": "mid", "source": "usgs13", "overview": 2, "radiusKm": 20, "reuseMarginKm": 4 },
+    { "name": "far", "source": "usgs1", "overview": 2, "radiusKm": 100, "reuseMarginKm": 15 }
+  ],
+  "topo": {
+    "label": "USGS The National Map",
+    "tiles": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}",
+    "maxzoom": 16,
+    "attribution": "Basemap and elevation: <a href=\"https://www.usgs.gov/programs/national-geospatial-program/national-map\" target=\"_blank\" rel=\"noopener\">USGS The National Map</a>"
+  }
+}
