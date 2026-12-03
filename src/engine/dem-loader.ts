@@ -34,6 +34,9 @@ export interface TierInfo {
   ms: number;
 }
 
+/** navigator.onLine where it exists (browsers, workers); assume online elsewhere (Node CLI). */
+const online = () => (globalThis as { navigator?: { onLine?: boolean } }).navigator?.onLine !== false;
+
 const tiffCache = new Map<string, Promise<GeoTIFF | null>>();
 
 class RangeResponse extends BaseResponse {
@@ -71,6 +74,7 @@ function openTiff(url: string): Promise<GeoTIFF | null> {
   if (!p) {
     p = fromCustomClient(new NoStoreRangeClient(url), { allowFullFile: false } as any).catch((e) => {
       console.warn('DEM tile unavailable', url, e);
+      if (!online()) tiffCache.delete(url); // offline: try again once the network is back
       return null;
     });
     tiffCache.set(url, p);
@@ -89,7 +93,7 @@ function tierBox(lat: number, lon: number, radiusM: number) {
   return { west: lon - dLon, east: lon + dLon, south: lat - dLat, north: lat + dLat };
 }
 
-async function loadTier(
+export async function loadTier(
   tier: TierConfig, lat: number, lon: number,
   onProgress?: (p: LoadProgress) => void,
 ): Promise<{ grid: ElevationGrid; info: Omit<TierInfo, 'fromCache' | 'ms'> }> {
@@ -181,6 +185,11 @@ async function loadTier(
   };
 }
 
+/** No elevation at all for the point: offline without a downloaded area, or outside coverage. */
+export class NoElevationError extends Error {
+  constructor() { super('No elevation data here: offline without a downloaded area, or outside USGS coverage.'); this.name = 'NoElevationError'; }
+}
+
 const gridCache = new Map<string, { grid: ElevationGrid; info: Omit<TierInfo, 'fromCache' | 'ms'> }>();
 
 /** Load every tier around a point, reusing a previously loaded grid when it still covers the point. */
@@ -196,7 +205,11 @@ export async function loadTiers(
       return { ...cached, info: { ...cached.info, fromCache: true, ms: 0 } };
     }
     const r = await loadTier(t, lat, lon, onProgress);
-    gridCache.set(t.name, r);
+    if (r.info.missingTiles.length === r.info.tiles.length && t.name === tiersCfg[0].name) {
+      throw new NoElevationError();
+    }
+    // Tiles missing while offline may exist; tiles missing while online are outside coverage (sea, border).
+    if (r.info.missingTiles.length === 0 || online()) gridCache.set(t.name, r);
     return { grid: r.grid, info: { ...r.info, fromCache: false, ms: performance.now() - t0 } };
   }));
   return {

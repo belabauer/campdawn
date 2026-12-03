@@ -1,6 +1,8 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
-import { Map as MlMap, Marker, NavigationControl, ScaleControl } from 'maplibre-gl';
+import { Map as MlMap, Marker, NavigationControl, ScaleControl, setWorkerUrl } from 'maplibre-gl';
+// MapLibre looks for its worker next to its own module, which the production build does not copy: ship it as a file.
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import sources from '../../config/sources.json' with { type: 'json' };
 import { EngineClient, type HorizonResult, type OverlayResult } from '../engine/client.ts';
 import { flatDay, sunPath, terrainDay, type DayResult } from '../engine/crossings.ts';
@@ -9,6 +11,8 @@ import {
   addDays, formatTime, isoDate, localDayRange, parseIsoDate, timeZoneAt, todayIn, type LocalDate,
 } from '../engine/time.ts';
 import { renderHorizonChart, renderStrip } from './chart.ts';
+import { registerTopoProtocol, TOPO_TILES } from './tiles.ts';
+import { setupOffline, refreshAreas } from './offline.ts';
 import { colourise, fmtDur, hideOnMap, MODE_LABELS, N_BANDS, showOnMap, STEPS_MIN, type Colourised, type OverlayMode } from './sun-layer.ts';
 
 const EYE_HEIGHT = 1.7;
@@ -36,8 +40,10 @@ const state: {
   overlay: { key: string; result: OverlayResult } | null;
   overlayKey: string | null;
   coloured: Colourised | null;
+  /** Offline with no elevation here: show flat-horizon times only. */
+  flatOnly: boolean;
 } = {
-  point: null, tz: 'UTC', date: null, result: null,
+  point: null, tz: 'UTC', date: null, result: null, flatOnly: false,
   overlayMode: readPref('overlayMode', 'off') as OverlayMode,
   overlay: null, overlayKey: null, coloured: null,
 };
@@ -45,6 +51,8 @@ const state: {
 const client = new EngineClient();
 
 // ---------- Map ----------
+setWorkerUrl(maplibreWorkerUrl);
+registerTopoProtocol();
 const saved = readHash() ?? readSaved();
 const map = new MlMap({
   container: 'map',
@@ -53,7 +61,7 @@ const map = new MlMap({
     sources: {
       topo: {
         type: 'raster',
-        tiles: [sources.topo.tiles],
+        tiles: [TOPO_TILES],
         tileSize: 256,
         maxzoom: sources.topo.maxzoom,
         attribution: sources.topo.attribution,
@@ -158,6 +166,7 @@ async function setPoint(p: Point) {
   state.point = p;
   state.tz = timeZoneAt(p.lat, p.lon);
   state.result = null;
+  state.flatOnly = false;
   marker.setLngLat([p.lon, p.lat]).addTo(map);
   ($('coord') as HTMLInputElement).value = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
   writeHash();
@@ -173,6 +182,11 @@ async function setPoint(p: Point) {
   } catch (err) {
     if (err instanceof Error && err.message === 'superseded') return;
     showProgress(null);
+    if (err instanceof Error && err.message.startsWith('No elevation data')) {
+      state.flatOnly = true;
+      render();
+      return;
+    }
     showError(`Could not compute the horizon: ${err instanceof Error ? err.message : err}`);
   }
 }
@@ -283,8 +297,11 @@ function render() {
   writeHash();
   updateOverlay();
   const r = state.result, p = state.point;
-  $('empty').hidden = !!r;
-  $('result').hidden = !r;
+  const flatOnly = !r && state.flatOnly && !!p;
+  $('empty').hidden = !!r || flatOnly;
+  $('result').hidden = !r && !flatOnly;
+  $('terrain-only').hidden = flatOnly;
+  if (flatOnly) return renderFlatOnly(p!, date, today);
   if (!r || !p) return;
 
   const t0 = performance.now();
@@ -319,8 +336,31 @@ function render() {
 
   const src = p.source === 'gps' ? `GPS ±${Math.round(p.accuracy ?? 0)} m` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : 'Link';
   const tiers = r.tiers.map((t) => `${t.name} ${Math.round(t.cellM)} m${t.fromCache ? ' (cached)' : ''}`).join(', ');
+  const elev = r.area ? `offline area "${r.area}"` : 'USGS 3DEP online';
   $('status').textContent =
-    `${src} · ${state.tz} · Elevation: USGS 3DEP online (${tiers}) · data ${(r.dataMs / 1000).toFixed(1)} s, horizon ${Math.round(r.horizonMs)} ms, sun ${Math.round(crossMs)} ms`;
+    `${src} · ${state.tz} · Elevation: ${elev} (${tiers}) · data ${(r.dataMs / 1000).toFixed(1)} s, horizon ${Math.round(r.horizonMs)} ms, sun ${Math.round(crossMs)} ms`;
+}
+
+/** Offline with no downloaded area here: flat-horizon times, clearly labelled. */
+function renderFlatOnly(p: Point, date: LocalDate, today: LocalDate) {
+  const [s, e] = localDayRange(date, state.tz);
+  const flat = flatDay(s, e, p.lat, p.lon);
+  const fmt = (t: number | null) => (t === null ? '—' : formatTime(t, state.tz, hour12));
+  $('place').textContent = `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} · ${dateLabel(date, today)}`;
+  for (const [id, t] of [['rise', flat.sunrise], ['set', flat.sunset]] as const) {
+    $(id).textContent = fmt(t);
+    $(id).classList.add('muted');
+    $(`${id}-sub`).textContent = 'Flat horizon only: terrain not known here';
+  }
+  renderStrip($('strip'), flat, flat, state.tz, hour12);
+  $('windows').textContent = '';
+  const why = navigator.onLine
+    ? 'No USGS elevation for this spot (outside coverage, e.g. at sea or abroad).'
+    : 'No elevation for this spot: you are offline and no downloaded area covers it.';
+  $('hints').replaceChildren(...[
+    `${why} These are textbook times for a flat horizon; in valleys the real sunrise is later and sunset earlier.`,
+  ].map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
+  $('status').textContent = `${state.tz} · Elevation: none${navigator.onLine ? '' : ' (offline)'}`;
 }
 
 function showTime(id: 'rise' | 'set', terr: DayResult, flat: DayResult, kind: 'rise' | 'set') {
@@ -402,6 +442,26 @@ function writeHash() {
   if (!state.point) return;
   const h = `#${state.point.lat.toFixed(5)},${state.point.lon.toFixed(5)}${state.date ? ',' + isoDate(state.date) : ''}`;
   if (location.hash !== h) history.replaceState(null, '', h);
+}
+
+// ---------- Offline areas, app updates ----------
+setupOffline({
+  map, client,
+  getPoint: () => state.point,
+  goTo: (lat, lon) => {
+    map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 12) });
+    setPoint({ lat, lon, source: 'map' });
+  },
+  onAreasChanged: () => { if (state.point && (state.flatOnly || !state.result?.area)) setPoint(state.point); },
+});
+void refreshAreas();
+
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Service worker failed', e));
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController) $('update').hidden = false;
+  });
 }
 
 // ---------- Start ----------

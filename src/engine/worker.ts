@@ -4,6 +4,8 @@
  * crossings for a point are cheap and run on the main thread.
  */
 import { loadTiers, type TierInfo } from './dem-loader.ts';
+import { areaTiers, downloadArea } from './area.ts';
+import { areaAt, type AreaMeta } from './store.ts';
 import { cropGrid } from './dem.ts';
 import { computeHorizon, type HorizonData } from './horizon.ts';
 import { computeSunOverlay, type SunOverlay } from './overlay.ts';
@@ -13,12 +15,14 @@ export type WorkerRequest =
   | {
     kind: 'overlay'; id: number; lat: number; lon: number; eyeHeight: number;
     start: number; end: number; stepMin: number; sweepHalfKm: number; displayHalfKm: number;
-  };
+  }
+  | { kind: 'download'; id: number; lat: number; lon: number; areaId: string; name: string; halfKm: number };
 
 export type WorkerResponse =
-  | { kind: WorkerRequest['kind']; id: number; type: 'progress'; tier: string; tilesDone: number; tilesTotal: number }
-  | { kind: 'horizon'; id: number; type: 'done'; horizon: HorizonData; tiers: TierInfo[]; dataMs: number; horizonMs: number }
-  | { kind: 'overlay'; id: number; type: 'done'; overlay: SunOverlay; cellM: number; dataMs: number; computeMs: number }
+  | { kind: WorkerRequest['kind']; id: number; type: 'progress'; message: string; fraction?: number }
+  | { kind: 'horizon'; id: number; type: 'done'; horizon: HorizonData; tiers: TierInfo[]; area: string | null; dataMs: number; horizonMs: number }
+  | { kind: 'overlay'; id: number; type: 'done'; overlay: SunOverlay; cellM: number; area: string | null; dataMs: number; computeMs: number }
+  | { kind: 'download'; id: number; type: 'done'; area: AreaMeta }
   | { kind: WorkerRequest['kind']; id: number; type: 'error'; message: string; stack?: string };
 
 const ctx = self as unknown as {
@@ -31,16 +35,43 @@ const ctx = self as unknown as {
 const latest: Partial<Record<WorkerRequest['kind'], number>> = {};
 let queue: Promise<void> = Promise.resolve();
 ctx.onmessage = (e) => {
+  // Downloads take minutes: run them beside the query queue, not in it.
+  if (e.data.kind === 'download') { void download(e.data); return; }
   latest[e.data.kind] = e.data.id;
-  queue = queue.then(() => handle(e.data));
+  const req = e.data;
+  queue = queue.then(() => handle(req));
 };
 
-async function handle(req: WorkerRequest): Promise<void> {
+async function download(req: Extract<WorkerRequest, { kind: 'download' }>): Promise<void> {
+  const { id, kind } = req;
+  try {
+    const area = await downloadArea(
+      { id: req.areaId, name: req.name, lat: req.lat, lon: req.lon, halfKm: req.halfKm },
+      (p) => ctx.postMessage({ kind, id, type: 'progress', message: p.message, fraction: p.fraction }),
+    );
+    ctx.postMessage({ kind, id, type: 'done', area });
+  } catch (err) {
+    ctx.postMessage({ kind, id, type: 'error', message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
+  }
+}
+
+/** Elevation around a point: from a downloaded area when one covers it, else from USGS online. */
+async function elevationFor(lat: number, lon: number, onProgress: (m: string) => void) {
+  const area = await areaAt(lat, lon).catch(() => undefined);
+  if (area) {
+    onProgress(`Reading offline area "${area.name}"…`);
+    return { ...(await areaTiers(area, lat)), area: area.name };
+  }
+  const r = await loadTiers(lat, lon, (p) => onProgress(`Loading ${p.tier} elevation: ${p.tilesDone}/${p.tilesTotal} tiles`));
+  return { ...r, area: null };
+}
+
+async function handle(req: Exclude<WorkerRequest, { kind: 'download' }>): Promise<void> {
   const { id, kind, lat, lon } = req;
   if (latest[kind] !== id) return;
   try {
     const t0 = performance.now();
-    const { tiers, info } = await loadTiers(lat, lon, (p) => ctx.postMessage({ kind, id, type: 'progress', ...p }));
+    const { tiers, info, area } = await elevationFor(lat, lon, (message) => ctx.postMessage({ kind, id, type: 'progress', message }));
     const t1 = performance.now();
 
     if (req.kind === 'horizon') {
@@ -50,7 +81,7 @@ async function handle(req: WorkerRequest): Promise<void> {
         groundElevation: h.groundElevation, observerElevation: h.observerElevation,
         missingFraction: h.missingFraction, samples: h.samples,
       };
-      ctx.postMessage({ kind: 'horizon', id, type: 'done', horizon, tiers: info, dataMs: t1 - t0, horizonMs: performance.now() - t1 });
+      ctx.postMessage({ kind: 'horizon', id, type: 'done', horizon, tiers: info, area, dataMs: t1 - t0, horizonMs: performance.now() - t1 });
       return;
     }
 
@@ -68,7 +99,7 @@ async function handle(req: WorkerRequest): Promise<void> {
       stepMin: req.stepMin, eyeHeight: req.eyeHeight, crop: { halfSizeM: displayM }, outer,
     });
     ctx.postMessage(
-      { kind: 'overlay', id, type: 'done', overlay, cellM: grid.cellSizeM(lat), dataMs: t1 - t0, computeMs: performance.now() - t1 },
+      { kind: 'overlay', id, type: 'done', overlay, cellM: grid.cellSizeM(lat), area, dataMs: t1 - t0, computeMs: performance.now() - t1 },
       [overlay.rise.buffer, overlay.set.buffer, overlay.litMin.buffer],
     );
   } catch (err) {

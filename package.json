@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "query": "node --experimental-strip-types --no-warnings scripts/query.ts"
+    "query": "node --experimental-strip-types --no-warnings scripts/query.ts",
+    "phone": "npm run build && vite preview",
+    "icons": "node --experimental-strip-types --no-warnings scripts/make-icons.ts"
   },
   "dependencies": {
     "@photostructure/tz-lookup": "^11.8.0",

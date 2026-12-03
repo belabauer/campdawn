@@ -1,0 +1,148 @@
+/**
+ * Offline areas panel: download an area around the pin, list stored areas
+ * (outlined on the map), delete them, and show whether the device is online.
+ */
+import type { Map as MlMap, GeoJSONSource } from 'maplibre-gl';
+import type { EngineClient } from '../engine/client.ts';
+import { estimateMB } from '../engine/area.ts';
+import { deleteArea, listAreas, type AreaMeta } from '../engine/store.ts';
+
+interface Deps {
+  map: MlMap;
+  client: EngineClient;
+  getPoint: () => { lat: number; lon: number } | null;
+  goTo: (lat: number, lon: number) => void;
+  onAreasChanged: () => void;
+}
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+let deps: Deps;
+let downloading = false;
+
+export function setupOffline(d: Deps): void {
+  deps = d;
+  const net = () => {
+    const el = $('net');
+    el.textContent = navigator.onLine ? 'Online' : 'Offline';
+    el.classList.toggle('off', !navigator.onLine);
+    updateButton();
+  };
+  window.addEventListener('online', net);
+  window.addEventListener('offline', net);
+  net();
+
+  $('area-size').addEventListener('change', updateButton);
+  $('area-dl').addEventListener('click', () => void download());
+
+  d.map.on('load', () => {
+    d.map.addSource('areas', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    d.map.addLayer({ id: 'areas', type: 'line', source: 'areas', paint: { 'line-color': '#b45309', 'line-width': 2, 'line-dasharray': [3, 2] } });
+    void refreshAreas();
+  });
+  setInterval(updateButton, 1000);
+}
+
+function updateButton() {
+  const btn = $<HTMLButtonElement>('area-dl');
+  const p = deps.getPoint();
+  const half = Number($<HTMLSelectElement>('area-size').value);
+  btn.disabled = downloading || !p || !navigator.onLine;
+  if (!downloading) {
+    $('area-note').textContent = !navigator.onLine ? 'Downloading needs a network connection.'
+      : !p ? 'Pick a spot on the map first.'
+      : `About ${estimateMB(p.lat, half)} MB: elevation for the area and the land up to 100 km around it, plus the topo map.`;
+  }
+}
+
+async function download() {
+  const p = deps.getPoint();
+  if (!p || downloading) return;
+  const half = Number($<HTMLSelectElement>('area-size').value);
+  const name = $<HTMLInputElement>('area-name').value.trim() || `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
+  downloading = true;
+  updateButton();
+  const bar = $<HTMLProgressElement>('area-progress');
+  bar.hidden = false; bar.value = 0;
+  const note = $('area-note');
+  const result = $('area-result');
+  note.textContent = 'Starting…';
+  result.textContent = '';
+
+  // Ask the browser to keep our storage (Safari may otherwise evict it after weeks without use).
+  const persisted = await navigator.storage?.persist?.().catch(() => false);
+
+  try {
+    void refreshAreas();
+    const area = await deps.client.download(p.lat, p.lon, half, name, (m, f) => {
+      note.textContent = m;
+      if (f !== undefined) bar.value = f;
+    });
+    result.textContent = `"${area.name}" is ready offline (${mb(area.bytes)}).` +
+      (area.missingTiles ? ` ${area.missingTiles} map tiles could not be fetched.` : '') +
+      (persisted ? '' : ' The browser did not promise to keep it; open the app now and then.');
+    $<HTMLInputElement>('area-name').value = '';
+    deps.onAreasChanged();
+  } catch (e) {
+    result.textContent = `Download failed: ${e instanceof Error ? e.message : e}`;
+    console.error('Area download failed', e);
+  } finally {
+    downloading = false;
+    bar.hidden = true;
+    await refreshAreas();
+    updateButton();
+  }
+}
+
+export async function refreshAreas(): Promise<void> {
+  let areas: AreaMeta[] = [];
+  try { areas = await listAreas(); } catch (e) { console.warn('Offline storage unavailable', e); }
+
+  const list = $('area-list');
+  list.replaceChildren(...areas.map((a) => {
+    const li = document.createElement('li');
+    const ready = a.status === 'ready';
+    const incomplete = !ready && !downloading;
+    li.innerHTML = `
+      <div class="area-main">
+        <b></b>
+        <span class="badge ${ready ? 'ready' : 'partial'}">${ready ? 'Ready offline' : incomplete ? 'Incomplete' : 'Downloading'}</span>
+      </div>
+      <div class="area-meta">${a.halfKm * 2} × ${a.halfKm * 2} km · ${mb(a.bytes)} · ${new Date(a.created).toLocaleDateString()}</div>
+      <div class="area-actions">
+        <button type="button" class="linkish" data-act="go">Show</button>
+        <button type="button" class="linkish" data-act="del">Delete</button>
+      </div>`;
+    li.querySelector('b')!.textContent = a.name;
+    li.querySelector<HTMLButtonElement>('[data-act=go]')!.onclick = () => deps.goTo(a.lat, a.lon);
+    li.querySelector<HTMLButtonElement>('[data-act=del]')!.onclick = async () => {
+      if (!confirm(`Delete the offline area "${a.name}" (${mb(a.bytes)}) from this device?`)) return;
+      await deleteArea(a.id);
+      await refreshAreas();
+      deps.onAreasChanged();
+    };
+    return li;
+  }));
+  $('area-empty').hidden = areas.length > 0;
+
+  const src = deps?.map.getSource('areas') as GeoJSONSource | undefined;
+  src?.setData({
+    type: 'FeatureCollection',
+    features: areas.map((a) => ({
+      type: 'Feature', properties: { name: a.name },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[[a.bounds.west, a.bounds.south], [a.bounds.east, a.bounds.south], [a.bounds.east, a.bounds.north], [a.bounds.west, a.bounds.north], [a.bounds.west, a.bounds.south]]],
+      },
+    })),
+  });
+
+  const est = await navigator.storage?.estimate?.().catch(() => undefined);
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  $('storage').textContent = est?.usage !== undefined
+    ? `This app uses ${mb(est.usage)} on this device${persisted ? '; the browser keeps it' : ''}.`
+    : '';
+}
+
+function mb(bytes: number) {
+  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
+}

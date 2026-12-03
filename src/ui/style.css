@@ -123,3 +123,27 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .ov-band-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .linkish { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .ov-legend-note { margin: -2px 0 6px; }
+
+/* Offline areas */
+.offline { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+.offline h2 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.offline select.input { flex: 0 0 auto; }
+#area-progress { width: 100%; accent-color: var(--accent); }
+.area-note { font-size: 13px; color: var(--muted); margin: 0; }
+.net-badge { font-size: 11px; font-weight: 600; border-radius: 999px; padding: 1px 8px; background: #dcfce7; color: #166534; }
+.net-badge.off { background: #fee2e2; color: #991b1b; }
+.area-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.area-list li { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.area-main { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.area-meta { font-size: 12px; color: var(--muted); }
+.area-actions { display: flex; gap: 14px; font-size: 13px; margin-top: 2px; }
+.badge { font-size: 11px; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.badge.ready { background: var(--sun-soft); color: var(--text); }
+.badge.partial { background: var(--flat); color: var(--muted); }
+.update { font-size: 13px; background: var(--sun-soft); border-radius: 8px; padding: 6px 10px; }
+
+/* Installed on a phone: keep clear of the notch and the home indicator. */
+@supports (padding: env(safe-area-inset-top)) {
+  #panel { padding-bottom: calc(24px + env(safe-area-inset-bottom)); padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right)); }
+  @media (max-width: 800px) { #map { margin-top: env(safe-area-inset-top); } }
+}

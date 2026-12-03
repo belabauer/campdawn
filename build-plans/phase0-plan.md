@@ -23,6 +23,7 @@ One small repository, one web app that grows through the three steps.
 ```
 campdawn/
   README.md  LICENSE-MIT  LICENSE-APACHE
+  build-plans/            spec, Phase 0 plan, build plan
   config/sources.json     data source addresses
   src/
     engine/               dem.ts  horizon.ts  sun.ts  crossings.ts  overlay.ts
@@ -73,6 +74,8 @@ Done when about 10 places you know look right.
 ## Step 2: on the iPhone
 
 Question: does the app install and keep working with no network?
+
+**Status (Dec 2026):** built (items 1–4 below) and tested offline in the laptop browser with the server stopped. The install steps for this laptop are in the README; the phone checks are open.
 
 **Build**
 

@@ -157,6 +157,8 @@ The far-field margin is what lets distant peaks shade the area. It can drop to 5
 
 **Storage:** a service worker caches the app itself. Area packages live in the browser's private file system (OPFS), one file per area, which keeps deleting and exporting simple.
 
+**Phase 0 prototype (built):** areas are stored in IndexedDB instead (elevation rings packed as delta-coded, gzipped quarter-metre integers; map tiles shared between areas), because OPFS writing is only partly supported in Safari. Download is "around the pin" at 10 × 10 or 20 × 20 km; no box drawing, GPX, OpenStreetMap extract, resume or export yet.
+
 ## Map overlay
 
 The overlay colours every 30 m cell by how early the sun reaches it (or how late it keeps it), drawn semi-transparent over the topo map. It comes from the area computation in Computation §5 and is computed for the visible area of a downloaded package.
