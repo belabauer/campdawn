@@ -34,9 +34,9 @@ interface StoredTile { data: ArrayBuffer; type: string; areas: string[] }
 const DB_NAME = 'campdawn';
 let dbPromise: Promise<IDBDatabase> | null = null;
 
-function db(): Promise<IDBDatabase> {
+function open(): Promise<IDBDatabase> {
   if (!dbPromise) {
-    dbPromise = new Promise((resolve, reject) => {
+    const p: Promise<IDBDatabase> = new Promise((resolve, reject) => {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
         const d = req.result;
@@ -44,11 +44,38 @@ function db(): Promise<IDBDatabase> {
         d.createObjectStore('grids');
         d.createObjectStore('tiles');
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => { dbPromise = null; reject(req.error); };
+      req.onsuccess = () => {
+        const d = req.result;
+        // iOS drops connections of apps left in the background; open a fresh one next time.
+        const forget = () => { if (dbPromise === p) dbPromise = null; };
+        d.onclose = forget;
+        d.onversionchange = () => { d.close(); forget(); };
+        resolve(d);
+      };
+      req.onerror = () => { if (dbPromise === p) dbPromise = null; reject(req.error); };
     });
+    dbPromise = p;
   }
   return dbPromise;
+}
+
+/** Errors that mean the connection is gone, not that the request was bad. */
+function lostConnection(e: unknown): boolean {
+  const name = (e as { name?: string } | null)?.name;
+  const msg = String((e as { message?: string } | null)?.message ?? '');
+  return name === 'InvalidStateError' || name === 'UnknownError' || /connection.*lost|database.*closed/i.test(msg);
+}
+
+/** Run a storage operation; if the connection was lost, reopen once and retry. */
+async function run<T>(op: (d: IDBDatabase) => Promise<T>): Promise<T> {
+  try {
+    return await op(await open());
+  } catch (e) {
+    if (!lostConnection(e)) throw e;
+    console.warn('Storage connection lost; reopening', e);
+    dbPromise = null;
+    return op(await open());
+  }
 }
 
 function done(tx: IDBTransaction): Promise<void> {
@@ -59,33 +86,36 @@ function done(tx: IDBTransaction): Promise<void> {
   });
 }
 
-function get<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
-  return db().then((d) => new Promise((resolve, reject) => {
-    const req = d.transaction(store).objectStore(store).get(key);
-    req.onsuccess = () => resolve(req.result as T | undefined);
-    req.onerror = () => reject(req.error);
-  }));
-}
-
-export async function listAreas(): Promise<AreaMeta[]> {
-  const d = await db();
+function request<T>(r: IDBRequest): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = d.transaction('areas').objectStore('areas').getAll();
-    req.onsuccess = () => resolve((req.result as AreaMeta[]).sort((a, b) => b.created - a.created));
-    req.onerror = () => reject(req.error);
+    r.onsuccess = () => resolve(r.result as T);
+    r.onerror = () => reject(r.error);
   });
 }
 
-export async function putArea(a: AreaMeta): Promise<void> {
-  const tx = (await db()).transaction('areas', 'readwrite');
-  tx.objectStore('areas').put(a);
-  return done(tx);
+function get<T>(store: string, key: IDBValidKey): Promise<T | undefined> {
+  return run((d) => request<T | undefined>(d.transaction(store).objectStore(store).get(key)));
 }
 
-export async function putGrid(areaId: string, tier: string, g: StoredGrid): Promise<void> {
-  const tx = (await db()).transaction('grids', 'readwrite');
-  tx.objectStore('grids').put(g, `${areaId}/${tier}`);
-  return done(tx);
+export async function listAreas(): Promise<AreaMeta[]> {
+  const all = await run((d) => request<AreaMeta[]>(d.transaction('areas').objectStore('areas').getAll()));
+  return all.sort((a, b) => b.created - a.created);
+}
+
+export function putArea(a: AreaMeta): Promise<void> {
+  return run((d) => {
+    const tx = d.transaction('areas', 'readwrite');
+    tx.objectStore('areas').put(a);
+    return done(tx);
+  });
+}
+
+export function putGrid(areaId: string, tier: string, g: StoredGrid): Promise<void> {
+  return run((d) => {
+    const tx = d.transaction('grids', 'readwrite');
+    tx.objectStore('grids').put(g, `${areaId}/${tier}`);
+    return done(tx);
+  });
 }
 
 export function getGrid(areaId: string, tier: string): Promise<StoredGrid | undefined> {
@@ -98,34 +128,36 @@ export async function getTile(z: number, x: number, y: number): Promise<{ data: 
 }
 
 export async function hasTile(z: number, x: number, y: number): Promise<boolean> {
-  const d = await db();
-  return new Promise((resolve, reject) => {
-    const req = d.transaction('tiles').objectStore('tiles').getKey(`${z}/${x}/${y}`);
-    req.onsuccess = () => resolve(req.result !== undefined);
-    req.onerror = () => reject(req.error);
-  });
+  const key = await run((d) => request<IDBValidKey | undefined>(d.transaction('tiles').objectStore('tiles').getKey(`${z}/${x}/${y}`)));
+  return key !== undefined;
 }
 
 /** Store a tile for an area (or add the area to a tile another area already stored). */
-export async function putTile(areaId: string, z: number, x: number, y: number, data: ArrayBuffer | null, type = 'image/png'): Promise<void> {
-  const tx = (await db()).transaction('tiles', 'readwrite');
-  const st = tx.objectStore('tiles');
-  const key = `${z}/${x}/${y}`;
-  const req = st.get(key);
-  req.onsuccess = () => {
-    const old = req.result as StoredTile | undefined;
-    if (old) {
-      if (!old.areas.includes(areaId)) { old.areas.push(areaId); st.put(old, key); }
-    } else if (data) {
-      st.put({ data, type, areas: [areaId] } satisfies StoredTile, key);
-    }
-  };
-  return done(tx);
+export function putTile(areaId: string, z: number, x: number, y: number, data: ArrayBuffer | null, type = 'image/png'): Promise<void> {
+  return run((d) => {
+    const tx = d.transaction('tiles', 'readwrite');
+    const st = tx.objectStore('tiles');
+    const key = `${z}/${x}/${y}`;
+    const req = st.get(key);
+    req.onsuccess = () => {
+      const old = req.result as StoredTile | undefined;
+      if (old) {
+        if (!old.areas.includes(areaId)) { old.areas.push(areaId); st.put(old, key); }
+      } else if (data) {
+        st.put({ data, type, areas: [areaId] } satisfies StoredTile, key);
+      }
+    };
+    return done(tx);
+  });
 }
 
 /** Delete an area, its elevation, and the tiles no other area uses. */
-export async function deleteArea(id: string): Promise<void> {
-  const tx = (await db()).transaction(['areas', 'grids', 'tiles'], 'readwrite');
+export function deleteArea(id: string): Promise<void> {
+  return run((d) => deleteIn(d, id));
+}
+
+function deleteIn(d: IDBDatabase, id: string): Promise<void> {
+  const tx = d.transaction(['areas', 'grids', 'tiles'], 'readwrite');
   tx.objectStore('areas').delete(id);
   tx.objectStore('grids').delete(IDBKeyRange.bound(`${id}/`, `${id}/￿`));
   const tiles = tx.objectStore('tiles');

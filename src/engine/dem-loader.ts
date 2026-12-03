@@ -6,6 +6,7 @@ import { BaseClient, BaseResponse, fromCustomClient, type GeoTIFF } from 'geotif
 import sources from '../../config/sources.json' with { type: 'json' };
 import { ElevationGrid, type DemTier } from './dem.ts';
 import { DEG, M_PER_DEG_LAT } from './geo.ts';
+import { MissingFileError, NetworkError, timeoutSignal } from './net.ts';
 
 export interface TierConfig {
   name: string;
@@ -34,9 +35,6 @@ export interface TierInfo {
   ms: number;
 }
 
-/** navigator.onLine where it exists (browsers, workers); assume online elsewhere (Node CLI). */
-const online = () => (globalThis as { navigator?: { onLine?: boolean } }).navigator?.onLine !== false;
-
 const tiffCache = new Map<string, Promise<GeoTIFF | null>>();
 
 class RangeResponse extends BaseResponse {
@@ -48,34 +46,76 @@ class RangeResponse extends BaseResponse {
   async getData() { return this.data; }
 }
 
+/** Time limit for one range request, and how often a failed one is tried. */
+export const REQUEST_TIMEOUT_MS = 15_000;
+const ATTEMPTS = 2;
+
 /**
  * Range-request client for geotiff. Bypasses the browser HTTP cache: with many
  * concurrent range requests to the same large file, the cache sometimes returned
  * corrupt partial content (LZW decode errors). Loaded grids are kept in memory
- * instead. Each response is length-checked and retried once.
+ * instead.
+ *
+ * Every request has a time limit and is tried twice. A 404/403 means the file
+ * does not exist (MissingFileError). Anything else that goes wrong (no signal,
+ * timeout, server error, a body of the wrong length) ends in a NetworkError, so
+ * a passing failure is never mistaken for "no terrain here".
  */
-class NoStoreRangeClient extends BaseClient {
+export class NoStoreRangeClient extends BaseClient {
   async request({ headers, signal }: { headers?: Record<string, string>; signal?: AbortSignal } = {}) {
     const m = /bytes=(\d+)-(\d+)/.exec(headers?.Range ?? '');
     const expected = m ? Number(m[2]) - Number(m[1]) + 1 : null;
-    for (let attempt = 0; ; attempt++) {
-      const res = await fetch(this.url, { headers, signal, cache: 'no-store' });
-      const data = await res.arrayBuffer();
-      // A short body at the end of the file is fine; anything else is a bad response.
-      const ok = res.status !== 206 || expected === null || data.byteLength === expected || attempt > 0;
-      if (ok) return new RangeResponse(res, data) as any;
-      console.warn('DEM range response had the wrong length, retrying', this.url, headers?.Range, data.byteLength);
+    let last: unknown;
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
+      const t = timeoutSignal(REQUEST_TIMEOUT_MS, signal);
+      try {
+        const res = await fetch(this.url, { headers, signal: t.signal, cache: 'no-store' });
+        if (res.status === 404 || res.status === 403) throw new MissingFileError(this.url, res.status);
+        if (!res.ok) { last = new NetworkError(`Elevation server error (${res.status}). Try again.`); continue; }
+        const data = await res.arrayBuffer();
+        // A range past the end of the file comes back shorter; its Content-Length says so.
+        // A body that matches neither the request nor Content-Length was cut off.
+        const declared = Number(res.headers.get('content-length'));
+        const ok = res.status !== 206 || expected === null || data.byteLength === expected
+          || (data.byteLength < expected && data.byteLength === declared);
+        if (ok) return new RangeResponse(res, data) as any;
+        console.warn('DEM range response had the wrong length', this.url, headers?.Range, data.byteLength);
+        last = new NetworkError('Elevation download was cut short. Try again.');
+      } catch (e) {
+        if (e instanceof MissingFileError) throw e;
+        if (signal?.aborted) throw e; // cancelled by the caller: not a network problem
+        last = e;
+      } finally {
+        t.clear();
+      }
     }
+    if (last instanceof NetworkError) throw last;
+    console.warn('DEM request failed', this.url, last);
+    throw new NetworkError();
   }
 }
 
-function openTiff(url: string): Promise<GeoTIFF | null> {
+/** True when an error (possibly wrapped by geotiff) means the file does not exist. */
+function isMissing(e: unknown): boolean {
+  for (let x = e as { cause?: unknown } | undefined, i = 0; x && i < 5; x = x.cause as typeof x, i++) {
+    if (x instanceof MissingFileError) return true;
+  }
+  return false;
+}
+
+/**
+ * Open a USGS tile. Resolves null only when the file does not exist (remembered
+ * for the session). Network failures reject and are not remembered, so the next
+ * query tries again.
+ */
+export function openTiff(url: string): Promise<GeoTIFF | null> {
   let p = tiffCache.get(url);
   if (!p) {
     p = fromCustomClient(new NoStoreRangeClient(url), { allowFullFile: false } as any).catch((e) => {
-      console.warn('DEM tile unavailable', url, e);
-      if (!online()) tiffCache.delete(url); // offline: try again once the network is back
-      return null;
+      if (isMissing(e)) return null;
+      tiffCache.delete(url);
+      throw e instanceof NetworkError || (e instanceof Error && e.name === 'AbortError') ? e : new NetworkError();
     });
     tiffCache.set(url, p);
   }
@@ -96,6 +136,7 @@ function tierBox(lat: number, lon: number, radiusM: number) {
 export async function loadTier(
   tier: TierConfig, lat: number, lon: number,
   onProgress?: (p: LoadProgress) => void,
+  signal?: AbortSignal,
 ): Promise<{ grid: ElevationGrid; info: Omit<TierInfo, 'fromCache' | 'ms'> }> {
   const src = (sources.dem as Record<string, { url: string; baseResArcSec: number }>)[tier.source];
   if (!src) throw new Error(`Unknown DEM source ${tier.source}`);
@@ -143,7 +184,8 @@ export async function loadTier(
       const x1 = Math.min(im.getWidth(), Math.ceil((tE - ox) / rx) + 1);
       const y0 = Math.max(0, Math.floor((tN - oy) / ry) - 1);
       const y1 = Math.min(im.getHeight(), Math.ceil((tS - oy) / ry) + 1);
-      const ras = (await im.readRasters({ window: [x0, y0, x1, y1], interleave: true })) as unknown as Float32Array;
+      if (signal?.aborted) throw signal.reason;
+      const ras = (await im.readRasters({ window: [x0, y0, x1, y1], interleave: true, signal })) as unknown as Float32Array;
       const ww = x1 - x0, wh = y1 - y0;
 
       for (let r = r0; r < r1; r++) {
@@ -185,9 +227,17 @@ export async function loadTier(
   };
 }
 
-/** No elevation at all for the point: offline without a downloaded area, or outside coverage. */
+/**
+ * No elevation for the point. reason "coverage": USGS has no file there (sea, abroad).
+ * reason "network": the files could not be downloaded (offline, weak signal).
+ */
 export class NoElevationError extends Error {
-  constructor() { super('No elevation data here: offline without a downloaded area, or outside USGS coverage.'); this.name = 'NoElevationError'; }
+  constructor(readonly reason: 'coverage' | 'network') {
+    super(reason === 'coverage'
+      ? 'No elevation data here: outside USGS coverage.'
+      : 'No elevation data here: the download failed (weak or no connection).');
+    this.name = 'NoElevationError';
+  }
 }
 
 const gridCache = new Map<string, { grid: ElevationGrid; info: Omit<TierInfo, 'fromCache' | 'ms'> }>();
@@ -197,21 +247,35 @@ export async function loadTiers(
   lat: number, lon: number,
   onProgress?: (p: LoadProgress) => void,
   tiersCfg: TierConfig[] = sources.tiers as TierConfig[],
+  signal?: AbortSignal,
 ): Promise<{ tiers: DemTier[]; info: TierInfo[] }> {
-  const results = await Promise.all(tiersCfg.map(async (t) => {
+  const settled = await Promise.allSettled(tiersCfg.map(async (t) => {
     const t0 = performance.now();
     const cached = gridCache.get(t.name);
     if (cached && cached.grid.covers(lat, lon, t.radiusKm * 1000)) {
       return { ...cached, info: { ...cached.info, fromCache: true, ms: 0 } };
     }
-    const r = await loadTier(t, lat, lon, onProgress);
+    const r = await loadTier(t, lat, lon, onProgress, signal);
     if (r.info.missingTiles.length === r.info.tiles.length && t.name === tiersCfg[0].name) {
-      throw new NoElevationError();
+      throw new NoElevationError('coverage');
     }
-    // Tiles missing while offline may exist; tiles missing while online are outside coverage (sea, border).
-    if (r.info.missingTiles.length === 0 || online()) gridCache.set(t.name, r);
+    // Only files that do not exist count as missing (a network failure rejects instead),
+    // so a loaded grid is complete as far as USGS goes and safe to reuse.
+    gridCache.set(t.name, r);
     return { grid: r.grid, info: { ...r.info, fromCache: false, ms: performance.now() - t0 } };
   }));
+  if (signal?.aborted) throw signal.reason;
+  const failed = settled.find((x): x is PromiseRejectedResult => x.status === 'rejected');
+  if (failed) {
+    const near = settled[0];
+    // Nothing usable at the point itself: the panel falls back to flat-horizon times.
+    if (near.status === 'rejected') {
+      if (near.reason instanceof NoElevationError) throw near.reason;
+      if (near.reason instanceof NetworkError) throw new NoElevationError('network');
+    }
+    throw failed.reason;
+  }
+  const results = settled.map((x) => (x as PromiseFulfilledResult<{ grid: ElevationGrid; info: Omit<TierInfo, 'ms' | 'fromCache'> & { fromCache: boolean; ms: number } }>).value);
   return {
     tiers: results.map((r, i) => ({ grid: r.grid, radiusM: tiersCfg[i].radiusKm * 1000 })),
     info: results.map((r) => r.info as TierInfo),

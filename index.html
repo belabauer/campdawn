@@ -12,10 +12,43 @@
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <title>campdawn</title>
+    <script>
+      // If the app cannot start in this browser (too old, no WebGL for the map), say so
+      // instead of leaving a blank page. main.ts sets campdawnReady once it is running.
+      (function () {
+        function fail(detail) {
+          if (window.campdawnReady) return;
+          window.campdawnReady = true;
+          var show = function () {
+            var el = document.getElementById('fatal');
+            if (!el) return;
+            el.hidden = false;
+            el.querySelector('.fatal-detail').textContent = detail ? 'Details: ' + detail : '';
+          };
+          if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', show); else show();
+        }
+        window.campdawnFail = fail;
+        window.addEventListener('error', function (e) { fail(e.message || 'a script failed to load'); });
+        window.addEventListener('unhandledrejection', function (e) { fail(e.reason && e.reason.message ? e.reason.message : String(e.reason)); });
+      })();
+    </script>
   </head>
   <body>
+    <div id="fatal" class="fatal" role="alert" hidden>
+      <h1>campdawn can't run in this browser</h1>
+      <p>It needs a recent browser with WebGL for the map: Chrome, Safari, Firefox, Edge or Samsung Internet from the last two years. If yours is up to date, check that hardware acceleration (WebGL) is turned on, or try another browser.</p>
+      <p class="fatal-detail"></p>
+    </div>
+    <noscript><p class="fatal">campdawn needs JavaScript turned on.</p></noscript>
+    <script nomodule>window.campdawnFail('this browser does not support modern JavaScript.');</script>
     <div id="app">
       <div id="map" aria-label="Map"></div>
+      <div id="install-banner" class="install-banner" role="region" aria-label="Install" hidden>
+        <span>Add campdawn to your Home Screen so it works with no signal.</span>
+        <button id="install-banner-how" type="button" class="btn">How</button>
+        <button id="install-banner-install" type="button" class="btn" hidden>Install</button>
+        <button id="install-banner-close" type="button" class="ib-close" aria-label="Not now">✕</button>
+      </div>
       <aside id="panel" aria-label="Sun times">
         <div id="sheet-handle" class="sheet-handle" aria-hidden="true"><span></span></div>
         <header class="bar">
@@ -102,6 +135,36 @@
         </footer>
       </aside>
     </div>
+
+    <dialog id="help" class="help" aria-labelledby="help-title">
+      <div class="help-head">
+        <h2 id="help-title">campdawn</h2>
+        <button id="help-close" type="button" class="ib-close" aria-label="Close">✕</button>
+      </div>
+      <div class="help-body">
+        <section>
+          <p>When does direct sun actually reach a spot? campdawn works out sunrise and sunset behind the real mountains, ridges and canyon walls around it, next to the usual flat-horizon times. It covers the United States.</p>
+        </section>
+        <section>
+          <h3>Using it</h3>
+          <ul>
+            <li><b>Tap the map</b> to move the pin, or use <b>my location</b> (the target button). <b>Sun reaches you</b> and <b>Sun leaves you</b> are the times for that spot and date.</li>
+            <li>Below the times (on a phone, pull up the panel) is the <b>horizon chart</b>: the skyline in every direction, with the sun's path over it.</li>
+            <li><b>Sun overlay</b> (top left) colours the land around the pin: which spots get sun earlier or later than the pin, or how many hours they get. Hatched areas get no direct sun that day. With the overlay on, a tap shows the value there and a button to move the pin.</li>
+            <li><b>Offline areas</b> (the layers button) saves the map and terrain around the pin, so everything works with no signal. Download them at home on Wi-Fi.</li>
+          </ul>
+        </section>
+        <section id="help-install">
+          <h3>Install</h3>
+          <div id="help-install-steps"></div>
+        </section>
+        <section>
+          <h3>How accurate is it?</h3>
+          <p>The terrain is bare earth: trees and buildings are not included, so in a forest the real sun arrives later and leaves earlier. Elevation and map: USGS 3DEP and The National Map (public domain).</p>
+          <p>Open source: <a href="https://github.com/belabauer/campdawn" target="_blank" rel="noopener">github.com/belabauer/campdawn</a></p>
+        </section>
+      </div>
+    </dialog>
     <script type="module" src="/src/ui/main.ts"></script>
   </body>
 </html>

@@ -5,7 +5,7 @@
  */
 import { loadTiers, type TierInfo } from './dem-loader.ts';
 import { areaTiers, downloadArea } from './area.ts';
-import { areaAt, type AreaMeta } from './store.ts';
+import { areaAt, deleteArea, type AreaMeta } from './store.ts';
 import { cropGrid } from './dem.ts';
 import { computeHorizon, type HorizonData } from './horizon.ts';
 import { computeSunOverlay, type SunOverlay } from './overlay.ts';
@@ -31,13 +31,17 @@ const ctx = self as unknown as {
 };
 
 // Handle requests one at a time so concurrent requests share downloaded
-// elevation; skip a request once a newer one of the same kind has arrived.
+// elevation. A newer request of the same kind skips older queued ones and
+// aborts the one in progress, so a stalled download on weak signal never
+// holds up the next query (for example one inside an offline area).
 const latest: Partial<Record<WorkerRequest['kind'], number>> = {};
+const running: Partial<Record<WorkerRequest['kind'], AbortController>> = {};
 let queue: Promise<void> = Promise.resolve();
 ctx.onmessage = (e) => {
   // Downloads take minutes: run them beside the query queue, not in it.
   if (e.data.kind === 'download') { void download(e.data); return; }
   latest[e.data.kind] = e.data.id;
+  running[e.data.kind]?.abort(new DOMException('superseded', 'AbortError'));
   const req = e.data;
   queue = queue.then(() => handle(req));
 };
@@ -51,27 +55,39 @@ async function download(req: Extract<WorkerRequest, { kind: 'download' }>): Prom
     );
     ctx.postMessage({ kind, id, type: 'done', area });
   } catch (err) {
+    // Leave nothing half-stored behind: a failed download is removed, not kept as "Incomplete".
+    await deleteArea(req.areaId).catch((e) => console.warn('Could not remove the failed download', e));
     ctx.postMessage({ kind, id, type: 'error', message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
   }
 }
 
 /** Elevation around a point: from a downloaded area when one covers it, else from USGS online. */
-async function elevationFor(lat: number, lon: number, onProgress: (m: string) => void) {
-  const area = await areaAt(lat, lon).catch(() => undefined);
+async function elevationFor(lat: number, lon: number, onProgress: (m: string) => void, signal: AbortSignal) {
+  let area: AreaMeta | undefined;
+  try {
+    area = await areaAt(lat, lon);
+  } catch (e) {
+    // Storage failed (not "no area"): offline that is fatal, online the network can stand in.
+    console.warn('Offline storage unreadable', e);
+    if (!navigator.onLine) throw new Error('Could not read the offline areas on this device. Close the app fully and open it again.');
+  }
   if (area) {
     onProgress(`Reading offline area "${area.name}"…`);
     return { ...(await areaTiers(area, lat)), area: area.name };
   }
-  const r = await loadTiers(lat, lon, (p) => onProgress(`Loading ${p.tier} elevation: ${p.tilesDone}/${p.tilesTotal} tiles`));
+  const r = await loadTiers(lat, lon, (p) => onProgress(`Loading ${p.tier} elevation: ${p.tilesDone}/${p.tilesTotal} tiles`), undefined, signal);
   return { ...r, area: null };
 }
 
 async function handle(req: Exclude<WorkerRequest, { kind: 'download' }>): Promise<void> {
   const { id, kind, lat, lon } = req;
   if (latest[kind] !== id) return;
+  const ctrl = new AbortController();
+  running[kind] = ctrl;
   try {
     const t0 = performance.now();
-    const { tiers, info, area } = await elevationFor(lat, lon, (message) => ctx.postMessage({ kind, id, type: 'progress', message }));
+    const { tiers, info, area } = await elevationFor(lat, lon, (message) => ctx.postMessage({ kind, id, type: 'progress', message }), ctrl.signal);
+    if (ctrl.signal.aborted) return; // superseded while loading; the client ignores stale answers anyway
     const t1 = performance.now();
 
     if (req.kind === 'horizon') {
@@ -103,6 +119,9 @@ async function handle(req: Exclude<WorkerRequest, { kind: 'download' }>): Promis
       [overlay.rise.buffer, overlay.set.buffer, overlay.litMin.buffer],
     );
   } catch (err) {
+    if (ctrl.signal.aborted) return;
     ctx.postMessage({ kind, id, type: 'error', message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
+  } finally {
+    if (running[kind] === ctrl) delete running[kind];
   }
 }

@@ -14,6 +14,7 @@ import { renderHorizonChart, renderStrip } from './chart.ts';
 import { registerTopoProtocol, TOPO_TILES } from './tiles.ts';
 import { setupOffline, refreshAreas } from './offline.ts';
 import { colourise, fmtDur, hideOnMap, N_BANDS, showOnMap, STEPS_MIN, type Colourised, type OverlayMode } from './sun-layer.ts';
+import { openHelp, setupHelp } from './help.ts';
 import { addButtons, addOverlayChip, closeTapBubble, LegendBar, showTapBubble } from './map-ui.ts';
 import { refreshSheet, setSheet, setupSheet } from './sheet.ts';
 
@@ -30,7 +31,10 @@ let bandManual: number | null = null;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
-interface Point { lat: number; lon: number; source: 'map' | 'gps' | 'link' | 'typed'; accuracy?: number }
+interface Point { lat: number; lon: number; source: 'map' | 'gps' | 'link' | 'typed' | 'example'; accuracy?: number }
+
+/** First visit: Yosemite Valley near Yosemite Lodge, where terrain delays winter sunrise by hours. */
+const EXAMPLE = { lat: 37.7456, lon: -119.5936 };
 
 const state: {
   point: Point | null;
@@ -44,11 +48,14 @@ const state: {
   coloured: Colourised | null;
   /** Offline with no elevation here: show flat-horizon times only. */
   flatOnly: boolean;
+  flatReason: 'coverage' | 'network';
 } = {
-  point: null, tz: 'UTC', date: null, result: null, flatOnly: false,
+  point: null, tz: 'UTC', date: null, result: null, flatOnly: false, flatReason: 'coverage',
   overlayMode: readPref('overlayMode', 'off') as OverlayMode,
   overlay: null, overlayKey: null, coloured: null,
 };
+/** The date "Today" meant when the panel was last drawn. */
+let shownToday = '';
 
 const client = new EngineClient();
 
@@ -56,6 +63,7 @@ const client = new EngineClient();
 setWorkerUrl(maplibreWorkerUrl);
 registerTopoProtocol();
 const saved = readHash() ?? readSaved();
+const firstVisit = !saved;
 const map = new MlMap({
   container: 'map',
   style: {
@@ -71,8 +79,8 @@ const map = new MlMap({
     },
     layers: [{ id: 'topo', type: 'raster', source: 'topo' }],
   },
-  center: saved ? [saved.lon, saved.lat] : [-98.5, 39.5],
-  zoom: saved ? 12 : 3.5,
+  center: saved ? [saved.lon, saved.lat] : [EXAMPLE.lon, EXAMPLE.lat],
+  zoom: saved ? 12 : 13,
   attributionControl: { compact: true },
 });
 map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
@@ -97,7 +105,9 @@ addButtons(map, {
     setSheet('full');
     $('offline').scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
+  help: () => openHelp(),
 });
+setupHelp();
 const ovBand = $<HTMLInputElement>('ov-band');
 const ovBandAuto = $<HTMLButtonElement>('ov-band-auto');
 ovBand.max = String(STEPS_MIN.length - 1);
@@ -176,6 +186,7 @@ async function setPoint(p: Point) {
     showProgress(null);
     if (err instanceof Error && err.message.startsWith('No elevation data')) {
       state.flatOnly = true;
+      state.flatReason = err.message.includes('download failed') ? 'network' : 'coverage';
       render();
       return;
     }
@@ -198,7 +209,7 @@ async function updateOverlay() {
     return;
   }
   const date = currentDate();
-  const key = `${p.lat.toFixed(5)},${p.lon.toFixed(5)},${isoDate(date)}`;
+  const key = overlayKeyNow()!;
   const [s, e] = localDayRange(date, state.tz);
   if (state.overlay?.key !== key) {
     if (state.overlayKey === key) return; // already computing this one
@@ -206,6 +217,8 @@ async function updateOverlay() {
     status.textContent = 'Computing sun overlay…';
     try {
       const result = await client.overlay(p.lat, p.lon, s, e, { eyeHeight: EYE_HEIGHT, ...OVERLAY }, (m) => { status.textContent = m; });
+      // The pin or date may have changed while this ran (and a cached overlay been drawn).
+      if (overlayKeyNow() !== key) return;
       state.overlay = { key, result };
     } catch (err) {
       if (err instanceof Error && err.message === 'superseded') return;
@@ -250,6 +263,11 @@ async function updateOverlay() {
   $('ov-note').textContent = col.legend.note ?? '';
 }
 
+function overlayKeyNow(): string | null {
+  const p = state.point;
+  return p ? `${p.lat.toFixed(5)},${p.lon.toFixed(5)},${isoDate(currentDate())}` : null;
+}
+
 function currentDate(): LocalDate {
   return state.date ?? todayIn(state.tz);
 }
@@ -257,6 +275,7 @@ function currentDate(): LocalDate {
 function render() {
   const date = currentDate();
   const today = todayIn(state.tz);
+  shownToday = isoDate(today);
   ($('date') as HTMLInputElement).value = isoDate(date);
   const dl = dateLabel(date, today);
   const short = new Date(Date.UTC(date.year, date.month - 1, date.day)).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
@@ -306,7 +325,7 @@ function render() {
   renderHorizonChart($('chart') as unknown as SVGSVGElement, { horizon: h, path, solstices, terrain: terr, tz: state.tz, hour12 }, $('readout'));
   renderHints(terr, p);
 
-  const src = p.source === 'gps' ? `GPS ±${Math.round(p.accuracy ?? 0)} m` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : 'Link';
+  const src = p.source === 'gps' ? `GPS ±${Math.round(p.accuracy ?? 0)} m` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : p.source === 'example' ? 'Example: Yosemite Valley' : 'Link';
   const tiers = r.tiers.map((t) => `${t.name} ${Math.round(t.cellM)} m${t.fromCache ? ' (cached)' : ''}`).join(', ');
   const elev = r.area ? `offline area "${r.area}"` : 'USGS 3DEP online';
   $('status').textContent =
@@ -326,9 +345,11 @@ function renderFlatOnly(p: Point, date: LocalDate, today: LocalDate) {
   }
   renderStrip($('strip'), flat, flat, state.tz, hour12);
   $('windows').textContent = '';
-  const why = navigator.onLine
-    ? 'No USGS elevation for this spot (outside coverage, e.g. at sea or abroad).'
-    : 'No elevation for this spot: you are offline and no downloaded area covers it.';
+  const why = !navigator.onLine
+    ? 'No elevation for this spot: you are offline and no downloaded area covers it.'
+    : state.flatReason === 'network'
+      ? 'The elevation for this spot could not be downloaded (weak or no connection). Tap the spot again to retry.'
+      : 'No USGS elevation for this spot (outside coverage, e.g. at sea or abroad).';
   $('hints').replaceChildren(...[
     `${why} These are textbook times for a flat horizon; in valleys the real sunrise is later and sunset earlier.`,
   ].map((t) => { const li = document.createElement('li'); li.textContent = t; return li; }));
@@ -444,12 +465,24 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   });
 }
 
+// "Today" is worked out when drawing; a resumed app may have been asleep past midnight.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || state.date !== null || !state.point) return;
+  if (isoDate(todayIn(state.tz)) === shownToday) return;
+  render();
+  updateOverlay();
+});
+
+(window as { campdawnReady?: boolean }).campdawnReady = true; // past the start-up check in index.html
+
 // ---------- Start ----------
 const fromLink = readHash();
 if (fromLink) {
   state.tz = timeZoneAt(fromLink.lat, fromLink.lon);
   state.date = fromLink.date ? parseIsoDate(fromLink.date) : null;
   setPoint({ lat: fromLink.lat, lon: fromLink.lon, source: 'link' });
+} else if (firstVisit) {
+  setPoint({ ...EXAMPLE, source: 'example' });
 } else {
   render();
 }

@@ -6,6 +6,7 @@
 import { addProtocol } from 'maplibre-gl';
 import { getTile } from '../engine/store.ts';
 import { tileUrl, TILE_ZOOMS } from '../engine/area.ts';
+import { timeoutSignal } from '../engine/net.ts';
 
 export const TOPO_PROTOCOL = 'campdawn-topo';
 export const TOPO_TILES = `${TOPO_PROTOCOL}://{z}/{x}/{y}`;
@@ -19,14 +20,22 @@ export function registerTopoProtocol(): void {
     const stored = await getTile(z, x, y).catch(() => undefined);
     if (stored) return { data: stored.data };
 
-    try {
-      const res = await fetch(tileUrl(z, x, y), { signal: abort.signal });
-      if (res.ok) return { data: await res.arrayBuffer() };
-    } catch (e) {
-      if (abort.signal.aborted) throw e;
+    // Deeper than the stored zooms, an enlarged stored tile is a fine stand-in, so on a
+    // weak connection give the network only a few seconds before using it.
+    if (navigator.onLine) {
+      const t = timeoutSignal(z > TILE_ZOOMS.max ? 4000 : 15000, abort.signal);
+      try {
+        const res = await fetch(tileUrl(z, x, y), { signal: t.signal });
+        if (res.ok) return { data: await res.arrayBuffer() };
+      } catch (e) {
+        if (abort.signal.aborted) throw e;
+      } finally {
+        t.clear();
+      }
     }
 
     // Offline (or the tile failed): enlarge part of a stored ancestor tile.
+    if (typeof OffscreenCanvas === 'undefined') throw new Error(`Tile ${z}/${x}/${y} unavailable`);
     for (let up = 1; z - up >= TILE_ZOOMS.min; up++) {
       const pz = z - up, px = x >> up, py = y >> up;
       const parent = await getTile(pz, px, py).catch(() => undefined);

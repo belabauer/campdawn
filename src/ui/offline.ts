@@ -6,6 +6,7 @@ import type { Map as MlMap, GeoJSONSource } from 'maplibre-gl';
 import type { EngineClient } from '../engine/client.ts';
 import { estimateMB } from '../engine/area.ts';
 import { deleteArea, listAreas, type AreaMeta } from '../engine/store.ts';
+import { installTip, openHelp } from './help.ts';
 
 interface Deps {
   map: MlMap;
@@ -42,13 +43,26 @@ export function setupOffline(d: Deps): void {
   setInterval(updateButton, 1000);
 }
 
+/** What this browser lacks for offline areas (empty: all there). Online use works regardless. */
+export function offlineMissing(): string[] {
+  const g = globalThis as Record<string, unknown>;
+  const missing: string[] = [];
+  if (!('indexedDB' in g) || !g.indexedDB) missing.push('on-device storage (IndexedDB)');
+  if (!g.CompressionStream || !g.DecompressionStream) missing.push('compression streams');
+  if (!('serviceWorker' in navigator)) missing.push('service workers');
+  return missing;
+}
+
 function updateButton() {
   const btn = $<HTMLButtonElement>('area-dl');
   const p = deps.getPoint();
   const half = Number($<HTMLSelectElement>('area-size').value);
-  btn.disabled = downloading || !p || !navigator.onLine;
+  const missing = offlineMissing();
+  btn.disabled = downloading || !p || !navigator.onLine || missing.length > 0;
   if (!downloading) {
-    $('area-note').textContent = !navigator.onLine ? 'Downloading needs a network connection.'
+    $('area-note').textContent = missing.length
+      ? `Offline areas don't work in this browser (it lacks ${missing.join(', ')}). Everything else works while online; a current Chrome, Safari or Firefox supports them.`
+      : !navigator.onLine ? 'Downloading needs a network connection.'
       : !p ? 'Pick a spot on the map first.'
       : `About ${estimateMB(p.lat, half)} MB: elevation for the area and the land up to 100 km around it, plus the topo map.`;
   }
@@ -77,9 +91,16 @@ async function download() {
       note.textContent = m;
       if (f !== undefined) bar.value = f;
     });
+    const tip = installTip();
     result.textContent = `"${area.name}" is ready offline (${mb(area.bytes)}).` +
       (area.missingTiles ? ` ${area.missingTiles} map tiles could not be fetched.` : '') +
-      (persisted ? '' : ' The browser did not promise to keep it; open the app now and then.');
+      (tip ? ` ${tip} ` : persisted ? '' : ' The browser did not promise to keep it; open the app now and then.');
+    if (tip) {
+      const how = document.createElement('button');
+      how.type = 'button'; how.className = 'linkish'; how.textContent = 'How to install';
+      how.onclick = () => openHelp('install');
+      result.append(how);
+    }
     $<HTMLInputElement>('area-name').value = '';
     deps.onAreasChanged();
   } catch (e) {
@@ -114,7 +135,10 @@ export async function refreshAreas(): Promise<void> {
       </div>`;
     li.querySelector('b')!.textContent = a.name;
     li.querySelector<HTMLButtonElement>('[data-act=go]')!.onclick = () => deps.goTo(a.lat, a.lon);
-    li.querySelector<HTMLButtonElement>('[data-act=del]')!.onclick = async () => {
+    const del = li.querySelector<HTMLButtonElement>('[data-act=del]')!;
+    // The running download would write the area back; it removes itself if it fails.
+    del.disabled = !ready && downloading;
+    del.onclick = async () => {
       if (!confirm(`Delete the offline area "${a.name}" (${mb(a.bytes)}) from this device?`)) return;
       await deleteArea(a.id);
       await refreshAreas();

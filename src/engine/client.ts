@@ -31,12 +31,34 @@ interface Pending { id: number; resolve: (r: any) => void; reject: (e: Error) =>
 type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
 
 export class EngineClient {
-  private worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  private worker: Worker | null = null;
   private nextId = 1;
   private pending: Partial<Record<Kind, Pending>> = {};
 
   constructor() {
-    this.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
+    this.start();
+  }
+
+  /**
+   * Start (or restart) the worker. If it crashes (Safari can kill it when memory
+   * runs short), every waiting request fails with a clear message instead of
+   * hanging, and the next request gets a fresh worker.
+   */
+  private start(): Worker {
+    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    this.worker = worker;
+    const crashed = (e: Event) => {
+      console.error('Engine worker failed', e);
+      e.preventDefault?.();
+      worker.terminate();
+      if (this.worker === worker) this.worker = null; // the next request starts a new one
+      const waiting = Object.values(this.pending);
+      this.pending = {};
+      for (const p of waiting) p?.reject(new Error('The calculation stopped unexpectedly (the device may be low on memory). Try again.'));
+    };
+    worker.onerror = crashed;
+    worker.onmessageerror = crashed;
+    worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
       const m = e.data;
       const p = this.pending[m.kind];
       if (!p || m.id !== p.id) return; // stale answer
@@ -47,6 +69,7 @@ export class EngineClient {
       else if (m.kind === 'overlay') p.resolve({ overlay: m.overlay, cellM: m.cellM, area: m.area, dataMs: m.dataMs, computeMs: m.computeMs });
       else p.resolve(m.area);
     };
+    return worker;
   }
 
   private send<R>(req: DistributiveOmit<WorkerRequest, 'id'>, onProgress?: (m: string, fraction?: number) => void): Promise<R> {
@@ -54,7 +77,7 @@ export class EngineClient {
     const id = this.nextId++;
     return new Promise<R>((resolve, reject) => {
       this.pending[req.kind] = { id, resolve, reject, onProgress };
-      this.worker.postMessage({ ...req, id });
+      (this.worker ?? this.start()).postMessage({ ...req, id });
     });
   }
 
