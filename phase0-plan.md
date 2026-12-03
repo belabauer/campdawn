@@ -14,7 +14,7 @@ Phase 0 is three steps, each answering one question. Together they decide whethe
 
 **Change of order:** the sun overlay was planned for build milestone M4 (v1). It was pulled forward into step 1 as a CPU prototype, so steps 2 and 3 can also test whether it helps pick a campsite.
 
-**One simplification:** the engine is written in TypeScript, like the rest of the app, so there is one language and no WebAssembly build step. A point query is about 2 million elevation lookups, which is fine in plain TypeScript. The prototype overlay (shadow casting, about 1 s on a laptop) is plain TypeScript too. Rust/WebAssembly or WebGPU comes back only if the full-size overlay later needs the speed.
+**One simplification:** the engine is written in TypeScript, like the rest of the app, so there is one language and no WebAssembly build step. A point query is about 2 million elevation lookups, which is fine in plain TypeScript. The prototype overlay (shadow casting, about 1–2 s on a laptop) is plain TypeScript too. Rust/WebAssembly or WebGPU comes back only if the full-size overlay later needs the speed.
 
 ## Setup
 
@@ -95,7 +95,7 @@ Question: does the app install and keep working with no network?
 - [ ] After a phone restart: same.
 - [ ] After a week without opening it: same, and the area is still there.
 - [ ] A point query on the phone takes under about 2 seconds.
-- [ ] The overlay appears in airplane mode; note how long it takes on the phone (laptop: about 1 s).
+- [ ] The overlay appears in airplane mode; note how long it takes on the phone (laptop: about 1–2 s).
 - [ ] Back on home Wi-Fi with a new app version: the update arrives and the area is still there.
 
 Done when all checks pass.
@@ -128,16 +128,4 @@ Aim for 10 or more observations over a few trips, mixing open spots and spots in
 | Large misses | Explained by the horizon chart vs the skyline photo (trees, a close ridge, a GPS error) |
 | Overlay at camp | It pointed to spots that really got sun earlier or kept it longer |
 
-**Decision:** if the times are close and the difference matters, go on to the build milestones in the spec. If the times are off, find the cause first. If terrain rarely changes the times where you camp, stop or narrow the idea to canyons and deep valleys.
-
-## Working with Claude Code
-
-Use Claude Code on the laptop, with one fresh session per step. Start each one by pointing it at the spec and this plan, exported as Markdown into a `docs/` folder.
-
-| Work | Model |
-| --- | --- |
-| Engine: elevation reading, skyline, sun position, crossings, shadow casting, and their tests | Opus |
-| Map, panels, horizon chart, overlay layer, offline storage, sun log | Sonnet |
-| Reviewing the trip results in step 3 | Opus |
-
-Ask for the engine tests before the engine code: the flat-terrain and synthetic-wall cases are what make a plausible-looking answer trustworthy.
+**Decision:** if the times are close and the difference matters, go on to the build milestones in [build-plan.md](build-plan.md). If the times are off, find the cause first. If terrain rarely changes the times where you camp, stop or narrow the idea to canyons and deep valleys.

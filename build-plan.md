@@ -12,7 +12,7 @@ After a go from Phase 0, four milestones take the prototype to a v1 you can rely
 4. **M4 v1 overlay** (2–3 weeks): scale the Phase 0 overlay prototype to downloaded areas, plus spot query and saved spots.
 5. **M5 Later** (pick as needed): static hosting, coverage outside the US, WebAssembly, Android.
 
-**Change of order:** the sun overlay was pulled forward into Phase 0 step 1. That prototype is a CPU shadow caster in the Web Worker with four modes, a banded legend and a hover readout, covering 12 × 12 km around a pin from online data. M4 now starts from it instead of from scratch. Phase 0 also built two M1 items, marked below.
+**Change of order:** the sun overlay was pulled forward into Phase 0 step 1. That prototype is a CPU shadow caster in the Web Worker with four modes, a banded legend and a hover readout, covering 6 × 6 km around a pin at 10 m from online data. M4 now starts from it instead of from scratch. Phase 0 also built two M1 items, marked below.
 
 Every milestone ends with its tests passing and a short entry in `docs/changelog.md`. The durations are rough guesses for planning, not commitments.
 
@@ -129,17 +129,3 @@ These are independent. Pick one only when a real need shows up.
 | Coverage outside the US | Trips abroad | Copernicus GLO-30/90 as the elevation source by region. A base map is the hard part: OpenTopoMap forbids bulk downloads, so a self-built topo map (hillshade and contours from the elevation data plus OpenStreetMap) is needed, and that probably needs hosting. World time zones. |
 | Android | Someone wants it | Test in Chrome on Android; most of the app should work unchanged. |
 | Commercial version | A decision to sell | Self-hosted copies of the data instead of the free public services; see the Decided table in the spec. |
-
-## Working with Claude Code
-
-Keep each session to one numbered task or a few small ones, with `docs/` holding the spec, the Phase 0 plan and this plan. A `CLAUDE.md` in the repository tells every session where the docs are, how to run the tests, and the conventions (UTC inside the engine, azimuth clockwise from north, data addresses only in `config/sources.json`).
-
-| Milestone | Mostly | Model |
-| --- | --- | --- |
-| M1 Engine hardening | Geometry, edge cases, tests | Opus |
-| M2 Offline MVP | Screens, storage, service worker | Sonnet; Opus for the area archive and download queue |
-| M3 On the phone | Polish, update flow | Sonnet |
-| M4 v1 overlay | Shadow casting, GPU shader | Opus; Sonnet for the map layer UI, saved spots, settings |
-| M5 Later | Varies | Opus for a WebAssembly port; Sonnet for hosting and Android |
-
-For each task: ask for the tests first, run them yourself, commit when they pass, then start a fresh session for the next task.

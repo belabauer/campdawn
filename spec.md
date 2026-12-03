@@ -99,12 +99,11 @@ Budget: a 1,024 × 1,024 grid (about 30 × 30 km at 30 m) times about 300 steps 
 **Phase 0 prototype (built).** A CPU version in TypeScript, run in the Web Worker, with these simplifications:
 
 - It shows 6 × 6 km around the chosen point at the full 10 m resolution, so the pin's own cell matches the point query. Each step also sweeps 20 × 20 km at ~40 m, which supplies the shadows cast into the shown area from outside it.
-- It uses the ~40 m mid ring of the elevation data, not 30 m.
 - It steps through the whole day in 2-minute steps, skipping steps while the sun is below the far-field skyline, rather than separate morning and evening windows.
 - Terrain beyond the swept square comes from one far-field horizon computed at the centre, not a far-field DEM per edge cell.
 - Times are step midpoints (±1 min).
 
-It takes about 1 s on a laptop. A test checks it against point queries at 25 cells of a synthetic valley (within 3 min).
+It takes about 1–2 s on a laptop. A test checks it against point queries at 25 cells of a synthetic valley (within 3 min).
 
 ## Data sources
 
@@ -190,7 +189,7 @@ Cells that get no direct sun all day are hatched grey in every mode.
 - All four modes, adaptive bands relative to the pin with a slider to override the band width, hatching for cells with no sun, fixed opacity, and the old layer kept until the new one is ready.
 - A hover readout of the value under the cursor.
 - Computed around the pin from online data, not for the visible area of a downloaded package.
-- Colourised on the CPU into a MapLibre image layer; changing mode or opacity still needs no recomputation.
+- Colourised on the CPU into a MapLibre image layer; changing mode or band width needs no recomputation.
 - Not yet built: isochrone lines, and tapping a cell for its distance and climb.
 
 ## Architecture
@@ -301,25 +300,8 @@ Four screens cover the MVP; the home screen answers the main question without an
 
 A short feasibility phase comes first: three steps that show whether the app works and is worth building. Only after a go does the build start, as a local website first, with installing on the phone as the last step.
 
-### Phase 0: feasibility
-
-| Step | What you do | Go if |
-| --- | --- | --- |
-| 1. Local website at home | Map, sun times, horizon chart and a prototype sun overlay on the laptop; try places you know | Answers look right at about 10 familiar places, and the overlay agrees with point queries there |
-| 2. Install on the iPhone | Install from the laptop over Wi-Fi, download an area, use it in airplane mode | Works offline after a restart and after a week |
-| 3. Local trips | Log when the sun actually arrives and leaves at camp; check the overlay against the sunny and shady spots around camp | Median error within ±5 min at open spots, and terrain often shifts times by more than 15 min |
-
-The engine is written in TypeScript for Phase 0. The prototype overlay already runs in about 1 s on a laptop CPU. Rust/WebAssembly or WebGPU comes back only if the full-size overlay is too slow on the iPhone.
-
-Step-by-step plan for this phase: [phase0-plan.md](phase0-plan.md)
-
-### Build milestones (after a go)
-
-1. **Engine** — Harden the Phase 0 engine: sun windows, edge cases (no-sun days, far-field range), confidence hint. Exit: Phase 0 tests plus edge-case tests pass.
-2. **Offline MVP** — Area download into browser storage, service worker, the four screens. Exit: everything works in the laptop browser with the network off.
-3. **On the phone** — Serve over local HTTPS, install on an iPhone, download an area, take it on a real trip. Exit: works for 3 days with no signal.
-4. **v1: overlay** — Starts from the Phase 0 CPU prototype. Adds the overlay over downloaded areas (20 × 20 km at 30 m, works offline), WebGPU only if the CPU path misses the budget on the iPhone, isochrones, the full spot query, saved spots and observer height. Exit: overlay meets the 10 s budget and agrees with point queries.
-5. **Later, if needed** — Free static host for easy updates; Copernicus data for coverage outside the US.
+- Phase 0 (feasibility): steps, checks and go criteria in [phase0-plan.md](phase0-plan.md).
+- Build milestones M1–M5 (after a go): [build-plan.md](build-plan.md).
 
 **Open questions**
 
