@@ -13,7 +13,9 @@ import {
 import { renderHorizonChart, renderStrip } from './chart.ts';
 import { registerTopoProtocol, TOPO_TILES } from './tiles.ts';
 import { setupOffline, refreshAreas } from './offline.ts';
-import { colourise, fmtDur, hideOnMap, MODE_LABELS, N_BANDS, showOnMap, STEPS_MIN, type Colourised, type OverlayMode } from './sun-layer.ts';
+import { colourise, fmtDur, hideOnMap, N_BANDS, showOnMap, STEPS_MIN, type Colourised, type OverlayMode } from './sun-layer.ts';
+import { addButtons, addOverlayChip, closeTapBubble, LegendBar, showTapBubble } from './map-ui.ts';
+import { refreshSheet, setSheet, setupSheet } from './sheet.ts';
 
 const EYE_HEIGHT = 1.7;
 const hour12 = false;
@@ -80,52 +82,43 @@ const markerEl = document.createElement('div');
 markerEl.className = 'pin';
 const marker = new Marker({ element: markerEl });
 
-map.on('click', (e) => setPoint({ lat: e.lngLat.lat, lon: e.lngLat.lng, source: 'map' }));
 
-// ---------- Sun overlay control (map toolbar) ----------
-const ovBox = document.createElement('div');
-ovBox.className = 'maplibregl-ctrl overlay-ctrl';
-ovBox.innerHTML = `
-  <div class="ov-row">
-    <label for="ov-mode">Sun overlay</label>
-    <select id="ov-mode">
-      <option value="off">Off</option>
-      ${Object.entries(MODE_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
-    </select>
-  </div>
-  <div class="ov-body">
-    <div class="ov-row" id="ov-band-row">
-      <label for="ov-band">Bands</label>
-      <input id="ov-band" type="range" min="0" max="${STEPS_MIN.length - 1}" step="1" aria-describedby="ov-band-text">
-    </div>
-    <div class="ov-band-note"><span id="ov-band-text"></span> <button id="ov-band-auto" type="button" class="linkish" hidden>auto</button></div>
-    <div id="ov-status" class="ov-status"></div>
-    <div id="ov-legend" class="ov-legend"></div>
-    <div id="ov-hover" class="ov-hover"></div>
-  </div>`;
-map.addControl({ onAdd: () => ovBox, onRemove: () => ovBox.remove() }, 'top-left');
-const ovMode = ovBox.querySelector<HTMLSelectElement>('#ov-mode')!;
-const ovBand = ovBox.querySelector<HTMLInputElement>('#ov-band')!;
-const ovBandAuto = ovBox.querySelector<HTMLButtonElement>('#ov-band-auto')!;
-ovMode.value = state.overlayMode;
-ovBand.addEventListener('input', () => { bandManual = STEPS_MIN[Number(ovBand.value)]; updateOverlay(); });
-ovBandAuto.addEventListener('click', () => { bandManual = null; updateOverlay(); });
-ovBox.classList.toggle('off', state.overlayMode === 'off');
-for (const ev of ['click', 'dblclick', 'mousedown', 'touchstart', 'wheel']) ovBox.addEventListener(ev, (e) => e.stopPropagation());
-
-ovMode.addEventListener('change', () => {
-  state.overlayMode = ovMode.value as OverlayMode;
-  writePref('overlayMode', state.overlayMode);
-  ovBox.classList.toggle('off', state.overlayMode === 'off');
+// ---------- Map controls ----------
+const ovMode = addOverlayChip(map, state.overlayMode, (m) => {
+  state.overlayMode = m;
+  writePref('overlayMode', m);
+  closeTapBubble();
   updateOverlay();
 });
+const legendBar = new LegendBar(map);
+addButtons(map, {
+  locate: locateMe,
+  areas: () => {
+    setSheet('full');
+    $('offline').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+});
+const ovBand = $<HTMLInputElement>('ov-band');
+const ovBandAuto = $<HTMLButtonElement>('ov-band-auto');
+ovBand.max = String(STEPS_MIN.length - 1);
+ovBand.addEventListener('input', () => { bandManual = STEPS_MIN[Number(ovBand.value)]; updateOverlay(); });
+ovBandAuto.addEventListener('click', () => { bandManual = null; updateOverlay(); });
+
+// Mouse: the overlay value under the cursor. Tap or click: with the overlay on, a bubble with
+// the value there and "Move pin here"; with it off, the pin moves straight away.
 map.on('mousemove', (e) => {
   const d = state.overlayMode !== 'off' ? state.coloured?.describe(e.lngLat.lat, e.lngLat.lng) : null;
-  $('ov-hover').textContent = d ? `Here: ${d}` : '';
+  legendBar.setHover(d ? `Here: ${d}` : '');
+});
+map.on('click', (e) => {
+  const move = () => setPoint({ lat: e.lngLat.lat, lon: e.lngLat.lng, source: 'map' });
+  const d = state.overlayMode !== 'off' ? state.coloured?.describe(e.lngLat.lat, e.lngLat.lng) : null;
+  if (d) showTapBubble(map, e.lngLat, d.charAt(0).toUpperCase() + d.slice(1), move);
+  else move();
 });
 
 // ---------- Controls ----------
-$('locate').addEventListener('click', () => {
+function locateMe() {
   if (!('geolocation' in navigator)) return showError('This browser has no location service.');
   showProgress('Getting your location…');
   navigator.geolocation.getCurrentPosition(
@@ -137,28 +130,27 @@ $('locate').addEventListener('click', () => {
     (err) => { showProgress(null); showError(`Location unavailable: ${err.message}`); },
     { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 },
   );
-});
+}
 
-$('coord-form').addEventListener('submit', (e) => {
-  e.preventDefault();
-  const m = /(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/.exec(($('coord') as HTMLInputElement).value);
-  if (!m) return showError('Enter coordinates as "lat, lon", e.g. 37.7459, -119.5936');
-  const lat = Number(m[1]), lon = Number(m[2]);
-  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return showError('Coordinates out of range.');
-  map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 13) });
-  setPoint({ lat, lon, source: 'typed' });
+$('date-chip').addEventListener('click', () => {
+  const pick = $('date-pick');
+  pick.hidden = !pick.hidden;
+  $('date-chip').setAttribute('aria-expanded', String(!pick.hidden));
+  refreshSheet();
 });
+const closeDatePick = () => { $('date-pick').hidden = true; $('date-chip').setAttribute('aria-expanded', 'false'); };
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('.chip[data-day]')) {
   b.addEventListener('click', () => {
     const n = Number(b.dataset.day);
     state.date = n === 0 ? null : addDays(todayIn(state.tz), n);
+    closeDatePick();
     render();
   });
 }
 $('date').addEventListener('change', (e) => {
   const d = parseIsoDate((e.target as HTMLInputElement).value);
-  if (d) { state.date = isoDate(d) === isoDate(todayIn(state.tz)) ? null : d; render(); }
+  if (d) { state.date = isoDate(d) === isoDate(todayIn(state.tz)) ? null : d; closeDatePick(); render(); }
 });
 
 // ---------- Flow ----------
@@ -168,7 +160,7 @@ async function setPoint(p: Point) {
   state.result = null;
   state.flatOnly = false;
   marker.setLngLat([p.lon, p.lat]).addTo(map);
-  ($('coord') as HTMLInputElement).value = `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`;
+  closeTapBubble();
   writeHash();
   try { localStorage.setItem('campdawn:last', JSON.stringify({ lat: p.lat, lon: p.lon })); } catch { /* storage unavailable */ }
   showError(null);
@@ -195,10 +187,12 @@ async function setPoint(p: Point) {
 async function updateOverlay() {
   const p = state.point;
   const status = $('ov-status');
+  ovMode.value = state.overlayMode;
   if (state.overlayMode === 'off' || !p) {
     hideOnMap(map);
-    $('ov-legend').replaceChildren();
-    $('ov-hover').textContent = '';
+    legendBar.show(null);
+    $('ov-note').textContent = '';
+    $('ov-settings').hidden = state.overlayMode === 'off';
     status.textContent = state.overlayMode !== 'off' ? 'Pick a spot on the map first.' : '';
     state.coloured = null;
     return;
@@ -238,8 +232,9 @@ async function updateOverlay() {
   bandSteps.set(stepKey, col.autoStep);
   // Band slider: shows the width in use; hidden for sun hours (hour bands).
   const banded = mode !== 'hours';
+  $('ov-settings').hidden = false;
   $('ov-band-row').hidden = !banded;
-  ovBox.querySelector<HTMLElement>('.ov-band-note')!.hidden = !banded;
+  $('ov-band-note').hidden = !banded;
   if (banded) {
     ovBand.value = String(Math.max(0, STEPS_MIN.indexOf(col.step)));
     $('ov-band-text').textContent = `${fmtDur(col.step)} bands, up to ${fmtDur(N_BANDS * col.step)}+${bandManual === null ? ' (auto)' : ''}`;
@@ -247,40 +242,12 @@ async function updateOverlay() {
     if (bandManual !== null) ovBandAuto.textContent = `auto: ${fmtDur(col.autoStep)}`;
   }
   state.coloured = col;
-  $('ov-hover').textContent = '';
   const draw = () => showOnMap(map, result.overlay, col.canvas, OVERLAY_OPACITY);
   if (map.isStyleLoaded()) draw(); else map.once('load', draw);
   const km = OVERLAY.displayHalfKm * 2;
   status.textContent = `${km} × ${km} km around the pin · ${Math.round(result.cellM)} m cells · ${(result.computeMs / 1000).toFixed(1)} s`;
-  renderLegend(col);
-}
-
-function renderLegend(col: Colourised) {
-  const el = $('ov-legend');
-  el.replaceChildren();
-  const title = document.createElement('div');
-  title.className = 'ov-legend-title';
-  title.textContent = col.legend.title;
-  el.appendChild(title);
-  if (col.legend.note) {
-    const note = document.createElement('div');
-    note.className = 'ov-band-note ov-legend-note';
-    note.textContent = col.legend.note;
-    el.appendChild(note);
-  }
-  const rows = document.createElement('div');
-  rows.className = 'ov-bands';
-  for (const b of col.legend.bands) {
-    const row = document.createElement('div');
-    row.innerHTML = `<span class="sw" style="background:${b.color}"></span><span>${b.label}</span>`;
-    rows.appendChild(row);
-  }
-  if (col.legend.hasNoSun) {
-    const row = document.createElement('div');
-    row.innerHTML = `<span class="sw hatch"></span><span>no direct sun</span>`;
-    rows.appendChild(row);
-  }
-  el.appendChild(rows);
+  legendBar.show(col);
+  $('ov-note').textContent = col.legend.note ?? '';
 }
 
 function currentDate(): LocalDate {
@@ -291,6 +258,9 @@ function render() {
   const date = currentDate();
   const today = todayIn(state.tz);
   ($('date') as HTMLInputElement).value = isoDate(date);
+  const dl = dateLabel(date, today);
+  const short = new Date(Date.UTC(date.year, date.month - 1, date.day)).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'short', day: 'numeric' });
+  $('date-chip').textContent = dl === 'today' || dl === 'tomorrow' ? `${dl[0].toUpperCase()}${dl.slice(1)}, ${short}` : dl;
   for (const b of document.querySelectorAll<HTMLButtonElement>('.chip[data-day]')) {
     b.classList.toggle('active', isoDate(addDays(today, Number(b.dataset.day))) === isoDate(date));
   }
@@ -300,7 +270,9 @@ function render() {
   const flatOnly = !r && state.flatOnly && !!p;
   $('empty').hidden = !!r || flatOnly;
   $('result').hidden = !r && !flatOnly;
+  $('details').hidden = !r && !flatOnly;
   $('terrain-only').hidden = flatOnly;
+  requestAnimationFrame(refreshSheet);
   if (flatOnly) return renderFlatOnly(p!, date, today);
   if (!r || !p) return;
 
@@ -444,11 +416,13 @@ function writeHash() {
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
-// ---------- Offline areas, app updates ----------
+// ---------- Bottom sheet, offline areas, app updates ----------
+setupSheet(map);
 setupOffline({
   map, client,
   getPoint: () => state.point,
   goTo: (lat, lon) => {
+    setSheet('peek');
     map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 12) });
     setPoint({ lat, lon, source: 'map' });
   },
@@ -458,7 +432,13 @@ void refreshAreas();
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('Service worker failed', e));
+  navigator.serviceWorker.register('./sw.js').then((reg) => {
+    // Installed iPhone apps are usually resumed, not reloaded, so look for a new
+    // version whenever the app comes back to the front, and every 30 min while open.
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch((e) => console.warn('Service worker failed', e));
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (hadController) $('update').hidden = false;
   });

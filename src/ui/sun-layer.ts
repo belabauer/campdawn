@@ -37,7 +37,14 @@ function ramp(stops: string[], t: number): [number, number, number] {
 }
 
 export interface LegendBand { color: string; label: string }
-export interface Legend { title: string; note?: string; bands: LegendBand[]; hasNoSun: boolean }
+export interface Legend {
+  title: string;
+  note?: string;
+  /** Short label for the middle of a diverging legend bar. */
+  centre?: string;
+  bands: LegendBand[];
+  hasNoSun: boolean;
+}
 
 export interface Colourised {
   canvas: HTMLCanvasElement;
@@ -109,21 +116,23 @@ export function colourise(inp: ColouriseInput): Colourised {
   let ref = NaN;
   let refLabel = '';
   let note: string | undefined;
+  let centre: string | undefined;
   if (mode === 'rise' || mode === 'set') {
     const fromQuery = toMin(mode === 'rise' ? inp.pinRise : inp.pinSet);
     const fromCell = pinCell >= 0 && lit(pinCell) ? (mode === 'rise' ? ov.rise[pinCell] : ov.set[pinCell]) : NaN;
     if (fromCell === fromCell) {
-      ref = fromCell; refLabel = `the pin (${fmt(ref)} on this map)`;
+      ref = fromCell; refLabel = `the pin (${fmt(ref)} on this map)`; centre = `same as pin, ${fmt(ref)}`;
       if (fromQuery === fromQuery && Math.abs(fromQuery - fromCell) > 5) {
         note = `The pin itself: ${fmt(fromQuery)}. The panel uses 10 m elevation and sees close terrain that this map's coarser cells smooth out.`;
       }
     } else if (fromQuery === fromQuery) {
-      ref = fromQuery; refLabel = `the pin (${fmt(ref)})`;
+      ref = fromQuery; refLabel = `the pin (${fmt(ref)})`; centre = `same as pin, ${fmt(ref)}`;
       note = 'The pin\'s map cell gets no direct sun; compared with the panel time instead.';
     } else {
       // The pin gets no direct sun: compare with the flat-horizon time instead.
       ref = toMin(mode === 'rise' ? inp.flatRise : inp.flatSet);
       refLabel = ref === ref ? `flat horizon (${fmt(ref)}) — no sun at the pin` : '';
+      centre = ref === ref ? `same as flat, ${fmt(ref)}` : undefined;
     }
   }
   const flatRise = toMin(inp.flatRise), flatSet = toMin(inp.flatSet);
@@ -228,6 +237,7 @@ export function colourise(inp: ColouriseInput): Colourised {
     legend: {
       title,
       note,
+      centre,
       bands: bands.map((b) => ({ color: `rgb(${b.color.map(Math.round).join(',')})`, label: b.label })),
       hasNoSun,
     },

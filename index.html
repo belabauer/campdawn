@@ -16,31 +16,21 @@
   <body>
     <div id="app">
       <div id="map" aria-label="Map"></div>
-      <aside id="panel">
+      <aside id="panel" aria-label="Sun times">
+        <div id="sheet-handle" class="sheet-handle" aria-hidden="true"><span></span></div>
         <header class="bar">
           <h1>campdawn</h1>
-          <button id="locate" class="btn">Use my location</button>
         </header>
-        <form id="coord-form" class="row">
-          <input id="coord" class="input" inputmode="decimal" autocomplete="off" placeholder="lat, lon — or tap the map" aria-label="Coordinates" />
-          <button class="btn" type="submit">Go</button>
-        </form>
-        <div class="row dates" role="group" aria-label="Date">
-          <button class="chip" data-day="0">Today</button>
-          <button class="chip" data-day="1">Tomorrow</button>
-          <input id="date" class="input" type="date" aria-label="Pick a date" />
-        </div>
 
         <div id="update" class="update" hidden>A new version is ready. <button type="button" class="linkish" onclick="location.reload()">Reload</button></div>
         <div id="progress" class="progress" hidden></div>
         <div id="error" class="error" hidden></div>
 
         <section id="empty" class="empty">
-          <p>Tap a spot on the map, or use your location, to see when direct sun actually reaches it and when it leaves — taking the surrounding terrain into account.</p>
+          <p>Tap a spot on the map, or use your location, to see when direct sun actually reaches it and when it leaves, taking the surrounding terrain into account.</p>
         </section>
 
         <section id="result" hidden>
-          <div id="place" class="place"></div>
           <div class="times">
             <div class="time-card">
               <div class="label">Sun reaches you</div>
@@ -53,9 +43,22 @@
               <div class="sub" id="set-sub"></div>
             </div>
           </div>
+        </section>
+
+        <div class="date-row">
+          <button id="date-chip" class="chip date-chip" type="button" aria-expanded="false" aria-controls="date-pick"></button>
+          <div id="date-pick" class="row dates" role="group" aria-label="Date" hidden>
+            <button class="chip" data-day="0" type="button">Today</button>
+            <button class="chip" data-day="1" type="button">Tomorrow</button>
+            <input id="date" class="input" type="date" aria-label="Pick a date" />
+          </div>
+        </div>
+        <div id="peek-end"></div>
+
+        <section id="details" hidden>
+          <div id="place" class="place"></div>
           <div id="strip" class="strip"></div>
           <div id="windows" class="windows"></div>
-
           <div id="terrain-only">
             <h2>Horizon</h2>
             <div class="chart-wrap"><svg id="chart" role="img" aria-label="Horizon chart"></svg></div>
@@ -63,6 +66,17 @@
           </div>
           <ul id="hints" class="hints"></ul>
           <div id="status" class="status"></div>
+        </section>
+
+        <section id="ov-settings" class="ov-settings" hidden>
+          <h2>Sun overlay</h2>
+          <div class="ov-row" id="ov-band-row">
+            <label for="ov-band">Band width</label>
+            <input id="ov-band" type="range" min="0" max="5" step="1" aria-describedby="ov-band-text">
+          </div>
+          <div class="ov-band-note" id="ov-band-note"><span id="ov-band-text"></span> <button id="ov-band-auto" type="button" class="linkish" hidden>auto</button></div>
+          <div id="ov-note" class="ov-band-note"></div>
+          <div id="ov-status" class="ov-status"></div>
         </section>
 
         <section id="offline" class="offline">
