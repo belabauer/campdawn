@@ -103,3 +103,23 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .foot { margin-top: auto; font-size: 11px; color: var(--muted); }
 
 .pin { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+
+/* Sun overlay control (map toolbar) */
+.overlay-ctrl { background: var(--panel); color: var(--text); border-radius: 10px; box-shadow: 0 1px 6px rgba(0,0,0,0.25); padding: 8px 10px; font-size: 13px; min-width: 190px; max-width: 230px; }
+.overlay-ctrl.off .ov-body { display: none; }
+.ov-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ov-row + .ov-row, .ov-body { margin-top: 6px; }
+.ov-row label { font-weight: 600; }
+.ov-row select { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+.ov-status { color: var(--muted); font-size: 11px; margin-top: 6px; }
+.ov-legend-title { font-weight: 600; margin: 8px 0 4px; }
+.ov-bands { display: grid; grid-template-columns: 1fr; gap: 1px; max-height: 50vh; overflow-y: auto; }
+.ov-bands div { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.ov-bands .sw { width: 14px; height: 12px; border-radius: 2px; flex: none; border: 1px solid rgba(0,0,0,0.15); }
+.ov-bands .sw.hatch { background: repeating-linear-gradient(135deg, #5a5e66 0 2px, rgba(150,154,162,0.45) 2px 6px); }
+.ov-hover { margin-top: 6px; font-size: 12px; font-variant-numeric: tabular-nums; min-height: 1.2em; }
+@media (max-width: 800px) { .overlay-ctrl { max-width: 180px; } .ov-bands { max-height: 22dvh; } }
+.ov-row input[type=range] { width: 110px; accent-color: var(--accent); }
+.ov-band-note { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.linkish { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.ov-legend-note { margin: -2px 0 6px; }

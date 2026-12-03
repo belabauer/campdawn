@@ -61,6 +61,20 @@ export class ElevationGrid {
   }
 }
 
+/** A square sub-grid of about ±halfSizeM around a point (clipped to the grid). */
+export function cropGrid(g: ElevationGrid, lat: number, lon: number, halfSizeM: number): ElevationGrid {
+  const hLat = halfSizeM / M_PER_DEG_LAT;
+  const hLon = halfSizeM / (M_PER_DEG_LAT * Math.cos(lat * DEG));
+  const c0 = Math.max(0, Math.floor((lon - hLon - g.west) / g.dLon));
+  const c1 = Math.min(g.width, Math.ceil((lon + hLon - g.west) / g.dLon));
+  const r0 = Math.max(0, Math.floor((g.north - (lat + hLat)) / g.dLat));
+  const r1 = Math.min(g.height, Math.ceil((g.north - (lat - hLat)) / g.dLat));
+  const w = c1 - c0, h = r1 - r0;
+  const data = new Float32Array(w * h);
+  for (let r = 0; r < h; r++) data.set(g.data.subarray((r0 + r) * g.width + c0, (r0 + r) * g.width + c1), r * w);
+  return new ElevationGrid(g.west + c0 * g.dLon, g.north - r0 * g.dLat, g.dLon, g.dLat, w, h, data);
+}
+
 /** One ring of elevation data: used for sample distances up to radiusM. */
 export interface DemTier {
   grid: ElevationGrid;

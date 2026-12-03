@@ -15,6 +15,8 @@ export interface HorizonOptions {
   /** Step growth with distance (fraction of distance). */
   growth?: number;
   k?: number;
+  /** Ignore terrain closer than this (metres); used for far-field-only horizons. */
+  minDistM?: number;
 }
 
 export interface HorizonData {
@@ -79,7 +81,7 @@ export function computeHorizon(lat: number, lon: number, tiers: DemTier[], opts:
   const grids = tiers.map((t) => t.grid);
   let zMax = 0;
   for (const g of grids) if (g.maxElevation > zMax) zMax = g.maxElevation;
-  const minD = 2 * cells[0]; // ignore the observer's own and neighbouring cells
+  const minD = Math.max(2 * cells[0], opts.minDistM ?? 0); // ignore the observer's own and neighbouring cells
 
   const n = Math.round(360 / azStep);
   const angles = new Float32Array(n);

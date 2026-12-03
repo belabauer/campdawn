@@ -2,16 +2,25 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import './style.css';
 import { Map as MlMap, Marker, NavigationControl, ScaleControl } from 'maplibre-gl';
 import sources from '../../config/sources.json' with { type: 'json' };
-import { HorizonClient, type HorizonResult } from '../engine/client.ts';
+import { EngineClient, type HorizonResult, type OverlayResult } from '../engine/client.ts';
 import { flatDay, sunPath, terrainDay, type DayResult } from '../engine/crossings.ts';
 import { sunPosition } from '../engine/sun.ts';
 import {
   addDays, formatTime, isoDate, localDayRange, parseIsoDate, timeZoneAt, todayIn, type LocalDate,
 } from '../engine/time.ts';
 import { renderHorizonChart, renderStrip } from './chart.ts';
+import { colourise, fmtDur, hideOnMap, MODE_LABELS, N_BANDS, showOnMap, STEPS_MIN, type Colourised, type OverlayMode } from './sun-layer.ts';
 
 const EYE_HEIGHT = 1.7;
 const hour12 = false;
+/** Overlay: shown area around the point, swept area (for shadows from outside it), time step. */
+const OVERLAY = { displayHalfKm: 3, sweepHalfKm: 10, stepMin: 2 };
+/** Fixed overlay opacity: enough colour to read the bands, enough topo to see the terrain. */
+const OVERLAY_OPACITY = 0.55;
+/** Band width already used per pin and mode; only ever grows, so colours stay comparable across dates. */
+const bandSteps = new Map<string, number>();
+/** Band width the user picked with the slider (minutes), or null for auto. Kept across pins and dates. */
+let bandManual: number | null = null;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -23,9 +32,17 @@ const state: {
   /** null = follow "today" in the point's time zone. */
   date: LocalDate | null;
   result: HorizonResult | null;
-} = { point: null, tz: 'UTC', date: null, result: null };
+  overlayMode: OverlayMode;
+  overlay: { key: string; result: OverlayResult } | null;
+  overlayKey: string | null;
+  coloured: Colourised | null;
+} = {
+  point: null, tz: 'UTC', date: null, result: null,
+  overlayMode: readPref('overlayMode', 'off') as OverlayMode,
+  overlay: null, overlayKey: null, coloured: null,
+};
 
-const client = new HorizonClient();
+const client = new EngineClient();
 
 // ---------- Map ----------
 const saved = readHash() ?? readSaved();
@@ -56,6 +73,48 @@ markerEl.className = 'pin';
 const marker = new Marker({ element: markerEl });
 
 map.on('click', (e) => setPoint({ lat: e.lngLat.lat, lon: e.lngLat.lng, source: 'map' }));
+
+// ---------- Sun overlay control (map toolbar) ----------
+const ovBox = document.createElement('div');
+ovBox.className = 'maplibregl-ctrl overlay-ctrl';
+ovBox.innerHTML = `
+  <div class="ov-row">
+    <label for="ov-mode">Sun overlay</label>
+    <select id="ov-mode">
+      <option value="off">Off</option>
+      ${Object.entries(MODE_LABELS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}
+    </select>
+  </div>
+  <div class="ov-body">
+    <div class="ov-row" id="ov-band-row">
+      <label for="ov-band">Bands</label>
+      <input id="ov-band" type="range" min="0" max="${STEPS_MIN.length - 1}" step="1" aria-describedby="ov-band-text">
+    </div>
+    <div class="ov-band-note"><span id="ov-band-text"></span> <button id="ov-band-auto" type="button" class="linkish" hidden>auto</button></div>
+    <div id="ov-status" class="ov-status"></div>
+    <div id="ov-legend" class="ov-legend"></div>
+    <div id="ov-hover" class="ov-hover"></div>
+  </div>`;
+map.addControl({ onAdd: () => ovBox, onRemove: () => ovBox.remove() }, 'top-left');
+const ovMode = ovBox.querySelector<HTMLSelectElement>('#ov-mode')!;
+const ovBand = ovBox.querySelector<HTMLInputElement>('#ov-band')!;
+const ovBandAuto = ovBox.querySelector<HTMLButtonElement>('#ov-band-auto')!;
+ovMode.value = state.overlayMode;
+ovBand.addEventListener('input', () => { bandManual = STEPS_MIN[Number(ovBand.value)]; updateOverlay(); });
+ovBandAuto.addEventListener('click', () => { bandManual = null; updateOverlay(); });
+ovBox.classList.toggle('off', state.overlayMode === 'off');
+for (const ev of ['click', 'dblclick', 'mousedown', 'touchstart', 'wheel']) ovBox.addEventListener(ev, (e) => e.stopPropagation());
+
+ovMode.addEventListener('change', () => {
+  state.overlayMode = ovMode.value as OverlayMode;
+  writePref('overlayMode', state.overlayMode);
+  ovBox.classList.toggle('off', state.overlayMode === 'off');
+  updateOverlay();
+});
+map.on('mousemove', (e) => {
+  const d = state.overlayMode !== 'off' ? state.coloured?.describe(e.lngLat.lat, e.lngLat.lng) : null;
+  $('ov-hover').textContent = d ? `Here: ${d}` : '';
+});
 
 // ---------- Controls ----------
 $('locate').addEventListener('click', () => {
@@ -105,8 +164,10 @@ async function setPoint(p: Point) {
   try { localStorage.setItem('terrain-sun:last', JSON.stringify({ lat: p.lat, lon: p.lon })); } catch { /* storage unavailable */ }
   showError(null);
   showProgress('Loading elevation…');
+  const horizonDone = client.horizon(p.lat, p.lon, EYE_HEIGHT, (m) => showProgress(m));
+  updateOverlay();
   try {
-    state.result = await client.query(p.lat, p.lon, EYE_HEIGHT, (m) => showProgress(m));
+    state.result = await horizonDone;
     showProgress(null);
     render();
   } catch (err) {
@@ -114,6 +175,98 @@ async function setPoint(p: Point) {
     showProgress(null);
     showError(`Could not compute the horizon: ${err instanceof Error ? err.message : err}`);
   }
+}
+
+/** Recompute or recolour the overlay for the current point, date and mode. */
+async function updateOverlay() {
+  const p = state.point;
+  const status = $('ov-status');
+  if (state.overlayMode === 'off' || !p) {
+    hideOnMap(map);
+    $('ov-legend').replaceChildren();
+    $('ov-hover').textContent = '';
+    status.textContent = state.overlayMode !== 'off' ? 'Pick a spot on the map first.' : '';
+    state.coloured = null;
+    return;
+  }
+  const date = currentDate();
+  const key = `${p.lat.toFixed(5)},${p.lon.toFixed(5)},${isoDate(date)}`;
+  const [s, e] = localDayRange(date, state.tz);
+  if (state.overlay?.key !== key) {
+    if (state.overlayKey === key) return; // already computing this one
+    state.overlayKey = key;
+    status.textContent = 'Computing sun overlay…';
+    try {
+      const result = await client.overlay(p.lat, p.lon, s, e, { eyeHeight: EYE_HEIGHT, ...OVERLAY }, (m) => { status.textContent = m; });
+      state.overlay = { key, result };
+    } catch (err) {
+      if (err instanceof Error && err.message === 'superseded') return;
+      state.overlayKey = null;
+      status.textContent = `Overlay failed: ${err instanceof Error ? err.message : err}`;
+      return;
+    } finally {
+      if (state.overlayKey === key) state.overlayKey = null;
+    }
+    if ((state.overlayMode as OverlayMode) === 'off') return; // switched off while computing
+  }
+  const { result } = state.overlay!;
+  const flat = flatDay(s, e, p.lat, p.lon);
+  const mode = state.overlayMode as Exclude<OverlayMode, 'off'>;
+  // The pin's own times from the point query, when it is for this same pin and date.
+  const pinDay = state.result && state.result.horizon.lat === p.lat && state.result.horizon.lon === p.lon
+    ? terrainDay(s, e, p.lat, p.lon, state.result.horizon) : null;
+  const stepKey = `${p.lat.toFixed(5)},${p.lon.toFixed(5)}|${mode}`;
+  const col = colourise({
+    ov: result.overlay, mode, tz: state.tz, hour12,
+    pinRise: pinDay?.sunrise ?? null, pinSet: pinDay?.sunset ?? null, pinLat: p.lat, pinLon: p.lon,
+    flatRise: flat.sunrise, flatSet: flat.sunset, minStep: bandSteps.get(stepKey), fixedStep: bandManual,
+  });
+  bandSteps.set(stepKey, col.autoStep);
+  // Band slider: shows the width in use; hidden for sun hours (hour bands).
+  const banded = mode !== 'hours';
+  $('ov-band-row').hidden = !banded;
+  ovBox.querySelector<HTMLElement>('.ov-band-note')!.hidden = !banded;
+  if (banded) {
+    ovBand.value = String(Math.max(0, STEPS_MIN.indexOf(col.step)));
+    $('ov-band-text').textContent = `${fmtDur(col.step)} bands, up to ${fmtDur(N_BANDS * col.step)}+${bandManual === null ? ' (auto)' : ''}`;
+    ovBandAuto.hidden = bandManual === null;
+    if (bandManual !== null) ovBandAuto.textContent = `auto: ${fmtDur(col.autoStep)}`;
+  }
+  state.coloured = col;
+  $('ov-hover').textContent = '';
+  const draw = () => showOnMap(map, result.overlay, col.canvas, OVERLAY_OPACITY);
+  if (map.isStyleLoaded()) draw(); else map.once('load', draw);
+  const km = OVERLAY.displayHalfKm * 2;
+  status.textContent = `${km} × ${km} km around the pin · ${Math.round(result.cellM)} m cells · ${(result.computeMs / 1000).toFixed(1)} s`;
+  renderLegend(col);
+}
+
+function renderLegend(col: Colourised) {
+  const el = $('ov-legend');
+  el.replaceChildren();
+  const title = document.createElement('div');
+  title.className = 'ov-legend-title';
+  title.textContent = col.legend.title;
+  el.appendChild(title);
+  if (col.legend.note) {
+    const note = document.createElement('div');
+    note.className = 'ov-band-note ov-legend-note';
+    note.textContent = col.legend.note;
+    el.appendChild(note);
+  }
+  const rows = document.createElement('div');
+  rows.className = 'ov-bands';
+  for (const b of col.legend.bands) {
+    const row = document.createElement('div');
+    row.innerHTML = `<span class="sw" style="background:${b.color}"></span><span>${b.label}</span>`;
+    rows.appendChild(row);
+  }
+  if (col.legend.hasNoSun) {
+    const row = document.createElement('div');
+    row.innerHTML = `<span class="sw hatch"></span><span>no direct sun</span>`;
+    rows.appendChild(row);
+  }
+  el.appendChild(rows);
 }
 
 function currentDate(): LocalDate {
@@ -128,6 +281,7 @@ function render() {
     b.classList.toggle('active', isoDate(addDays(today, Number(b.dataset.day))) === isoDate(date));
   }
   writeHash();
+  updateOverlay();
   const r = state.result, p = state.point;
   $('empty').hidden = !!r;
   $('result').hidden = !r;
@@ -237,6 +391,12 @@ function readSaved(): { lat: number; lon: number } | null {
     const v = JSON.parse(localStorage.getItem('terrain-sun:last') ?? 'null');
     return v && Number.isFinite(v.lat) && Number.isFinite(v.lon) ? v : null;
   } catch { return null; }
+}
+function readPref(k: string, d: string): string {
+  try { return localStorage.getItem(`terrain-sun:${k}`) ?? d; } catch { return d; }
+}
+function writePref(k: string, v: string) {
+  try { localStorage.setItem(`terrain-sun:${k}`, v); } catch { /* storage unavailable */ }
 }
 function writeHash() {
   if (!state.point) return;

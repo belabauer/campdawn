@@ -2,7 +2,7 @@
  * Reads USGS 3DEP elevation straight from the public cloud-optimised GeoTIFFs,
  * in windows, and mosaics the 1° tiles into one grid per distance tier.
  */
-import { fromUrl, type GeoTIFF } from 'geotiff';
+import { BaseClient, BaseResponse, fromCustomClient, type GeoTIFF } from 'geotiff';
 import sources from '../../config/sources.json' with { type: 'json' };
 import { ElevationGrid, type DemTier } from './dem.ts';
 import { DEG, M_PER_DEG_LAT } from './geo.ts';
@@ -36,10 +36,40 @@ export interface TierInfo {
 
 const tiffCache = new Map<string, Promise<GeoTIFF | null>>();
 
+class RangeResponse extends BaseResponse {
+  private res: Response;
+  private data: ArrayBuffer;
+  constructor(res: Response, data: ArrayBuffer) { super(); this.res = res; this.data = data; }
+  get status() { return this.res.status; }
+  getHeader(name: string) { return this.res.headers.get(name) ?? undefined; }
+  async getData() { return this.data; }
+}
+
+/**
+ * Range-request client for geotiff. Bypasses the browser HTTP cache: with many
+ * concurrent range requests to the same large file, the cache sometimes returned
+ * corrupt partial content (LZW decode errors). Loaded grids are kept in memory
+ * instead. Each response is length-checked and retried once.
+ */
+class NoStoreRangeClient extends BaseClient {
+  async request({ headers, signal }: { headers?: Record<string, string>; signal?: AbortSignal } = {}) {
+    const m = /bytes=(\d+)-(\d+)/.exec(headers?.Range ?? '');
+    const expected = m ? Number(m[2]) - Number(m[1]) + 1 : null;
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(this.url, { headers, signal, cache: 'no-store' });
+      const data = await res.arrayBuffer();
+      // A short body at the end of the file is fine; anything else is a bad response.
+      const ok = res.status !== 206 || expected === null || data.byteLength === expected || attempt > 0;
+      if (ok) return new RangeResponse(res, data) as any;
+      console.warn('DEM range response had the wrong length, retrying', this.url, headers?.Range, data.byteLength);
+    }
+  }
+}
+
 function openTiff(url: string): Promise<GeoTIFF | null> {
   let p = tiffCache.get(url);
   if (!p) {
-    p = fromUrl(url, { allowFullFile: false } as any).catch((e) => {
+    p = fromCustomClient(new NoStoreRangeClient(url), { allowFullFile: false } as any).catch((e) => {
       console.warn('DEM tile unavailable', url, e);
       return null;
     });

@@ -1,6 +1,6 @@
 # Terrain-Aware Sunrise/Sunset App — Spec
 
-Dec 3, 2026 · Draft v0.1
+Dec 3, 2026 · Draft v0.2 — the sun overlay moved forward into Phase 0 as a prototype
 
 ## Overview
 
@@ -27,7 +27,7 @@ The app tells a camper when direct sun actually reaches their spot, given the su
 
 ## Features
 
-The MVP covers the point answer for the user's location plus offline download; the map overlay follows in v1.
+The MVP covers the point answer for the user's location plus offline download. The map overlay was pulled forward: a CPU prototype is part of Phase 0 (around a chosen point, online data). The full overlay over downloaded areas follows in v1.
 
 | Feature | What the user gets | Release |
 | --- | --- | --- |
@@ -38,8 +38,8 @@ The MVP covers the point answer for the user's location plus offline download; t
 | Sun windows | All lit periods when the sun dips behind a peak midday and comes back | MVP |
 | Offline areas | Pick an area on the map, download elevation and basemap, manage stored areas | MVP |
 | Topo basemap | Contours, hillshade, trails, water, peaks | MVP |
-| Sun overlay | Shading over the map: sunrise time, sunset time, or hours of direct sun per cell | v1 |
-| Spot query | Tap any map point for its sun times and horizon | v1 |
+| Sun overlay | Shading over the map: sunrise time, sunset time, or hours of direct sun per cell | Prototype in Phase 0; full in v1 |
+| Spot query | Tap any map point for its sun times and horizon | Basic in Phase 0 (tap the map); full in v1 |
 | Saved spots | Name and save campsites; compare their sun times side by side | v1 |
 | Observer height | Eye height above ground (default 1.7 m), e.g. for a tent vs a ridge lookout | v1 |
 | Multi-day view | Sun times for each night of a trip itinerary | Later |
@@ -95,6 +95,16 @@ A per-cell horizon for every cell is too expensive, so the overlay uses shadow c
 4. Cells near the grid edge use a coarser far-field DEM around the area so distant peaks still cast shadows in.
 
 Budget: a 1,024 × 1,024 grid (about 30 × 30 km at 30 m) times about 300 steps should run in under 5 s on a recent phone GPU, under 30 s on CPU.
+
+**Phase 0 prototype (built).** A CPU version in TypeScript, run in the Web Worker, with these simplifications:
+
+- It shows 6 × 6 km around the chosen point at the full 10 m resolution, so the pin's own cell matches the point query. Each step also sweeps 20 × 20 km at ~40 m, which supplies the shadows cast into the shown area from outside it.
+- It uses the ~40 m mid ring of the elevation data, not 30 m.
+- It steps through the whole day in 2-minute steps, skipping steps while the sun is below the far-field skyline, rather than separate morning and evening windows.
+- Terrain beyond the swept square comes from one far-field horizon computed at the centre, not a far-field DEM per edge cell.
+- Times are step midpoints (±1 min).
+
+It takes about 1 s on a laptop. A test checks it against point queries at 25 cells of a synthetic valley (within 3 min).
 
 ## Data sources
 
@@ -156,8 +166,8 @@ The overlay colours every 30 m cell by how early the sun reaches it (or how late
 
 | Mode | Value per cell | Colour scale |
 | --- | --- | --- |
-| Sunrise | Local time the sun first reaches the cell | Sequential, light yellow (early) to deep blue (late) |
-| Sunset | Local time the sun last leaves the cell | Sequential, deep blue (early) to light orange (late) |
+| Sunrise | Minutes the sun first reaches the cell earlier or later than at the pin | Diverging: warm (earlier than the pin) through near-white (about the same) to deep blue (later) |
+| Sunset | Minutes the sun last leaves the cell later or earlier than at the pin | Diverging: warm (later than the pin) through near-white (about the same) to deep blue (earlier) |
 | Sun hours | Total hours of direct sun that day | Sequential, grey (0 h) to yellow (max) |
 | Minutes lost | Sunrise delay + sunset advance vs flat horizon | Sequential, white (0) to purple (most lost) |
 
@@ -165,13 +175,23 @@ Cells that get no direct sun all day are hatched grey in every mode.
 
 **Display rules**
 
-- Opacity 50% by default with a slider; hillshade stays visible underneath.
-- Legend with 15- or 30-minute bands labelled in local time; bands make it easy to read "this slope gets sun 30 minutes earlier".
+- Fixed opacity of about 55%, with no slider to keep the toolbar simple; hillshade stays visible underneath.
+- **Sunrise and sunset compare each cell with the pin**, because choosing a campsite means asking which nearby spots beat this one. The scale is diverging: an "about the same" band in the middle, then six bands each way, the last open-ended (e.g. "3 h+ earlier"). If the pin gets no direct sun, the flat-horizon time is the reference instead.
+- **Band widths adapt to the terrain.** The app picks from 10, 15, 20, 30, 60 or 120 min: the smallest width that keeps the middle 70% of cells within 1 km of the pin out of the last band. That gives 10-minute bands in gentle terrain and in summer, and 30-minute bands with a "3 h+" cap in Yosemite Valley in winter. For one pin the width only ever grows, so stepping through dates keeps colours comparable. Minutes lost (vs flat horizon) uses the same adaptive widths; sun hours use 1-hour bands.
+- **A "Bands" slider** overrides the automatic width with one of those same steps. Auto can be fooled by steep slopes nobody camps on (e.g. the canyon walls next to Fruita Campground, Capitol Reef), and only the user knows which spots matter. The slider starts at the auto value; once moved, the choice is kept across pins and dates until the user taps "auto". It is hidden for sun hours.
+- The legend title shows the reference time, and the hover readout gives the cell's exact local time and its difference from the pin.
 - Optional isochrone lines (e.g. every 30 minutes) drawn on top, labelled with the time.
 - Tapping a cell opens the spot query: its times, its horizon chart, its distance and climb from the user.
 - The date picker drives the overlay; changing date recomputes in the background with a progress hint and keeps the old layer until the new one is ready.
 
 **Rendering:** the result is a float raster in the area's grid; it is colourised on the GPU as a custom raster layer in the map renderer, so changing mode or opacity needs no recomputation.
+
+**Phase 0 prototype (built):**
+- All four modes, adaptive bands relative to the pin with a slider to override the band width, hatching for cells with no sun, fixed opacity, and the old layer kept until the new one is ready.
+- A hover readout of the value under the cursor.
+- Computed around the pin from online data, not for the visible area of a downloaded package.
+- Colourised on the CPU into a MapLibre image layer; changing mode or opacity still needs no recomputation.
+- Not yet built: isochrone lines, and tapping a cell for its distance and climb.
 
 ## Architecture
 
@@ -230,7 +250,7 @@ Four screens cover the MVP; the home screen answers the main question without an
 
 1. **Today (home)** — Two large numbers: terrain sunrise and terrain sunset, each with the flat-horizon time and "−72 min" beneath. A strip below shows sun windows across the day. Date chips: Today, Tomorrow, pick date. A status line shows location source (GPS ± accuracy), data source (offline area name or online) and a confidence hint.
 2. **Horizon** — A 360° skyline chart (azimuth on x, elevation angle on y) with the sun's path for the date as a curve, sunrise and sunset marked where they cross the skyline, and compass labels. Optional overlay of the winter and summer solstice paths for context.
-3. **Map** — Topo basemap, user position, the overlay with its mode toggle, legend and opacity slider. Tap a point for a bottom sheet with that spot's times and a link to its horizon. Saved spots shown as pins.
+3. **Map** — Topo basemap, user position, the overlay with its mode toggle, band-width slider and legend. Tap a point for a bottom sheet with that spot's times and a link to its horizon. Saved spots shown as pins.
 4. **Offline areas** — List of packages (name, size, date downloaded), a "Download new area" flow on the map, total storage used, delete.
 
 **Settings:** 12/24 h time, units (m/ft), observer eye height, far-field range, cache size, attribution and licences.
@@ -285,11 +305,11 @@ A short feasibility phase comes first: three steps that show whether the app wor
 
 | Step | What you do | Go if |
 | --- | --- | --- |
-| 1. Local website at home | Map, sun times and horizon chart on the laptop; try places you know | Answers look right at about 10 familiar places |
+| 1. Local website at home | Map, sun times, horizon chart and a prototype sun overlay on the laptop; try places you know | Answers look right at about 10 familiar places, and the overlay agrees with point queries there |
 | 2. Install on the iPhone | Install from the laptop over Wi-Fi, download an area, use it in airplane mode | Works offline after a restart and after a week |
-| 3. Local trips | Log when the sun actually arrives and leaves at camp | Median error within ±5 min at open spots, and terrain often shifts times by more than 15 min |
+| 3. Local trips | Log when the sun actually arrives and leaves at camp; check the overlay against the sunny and shady spots around camp | Median error within ±5 min at open spots, and terrain often shifts times by more than 15 min |
 
-The engine is written in TypeScript for Phase 0; Rust/WebAssembly comes back only if the shading overlay later needs the speed.
+The engine is written in TypeScript for Phase 0. The prototype overlay already runs in about 1 s on a laptop CPU. Rust/WebAssembly or WebGPU comes back only if the full-size overlay is too slow on the iPhone.
 
 Step-by-step plan for this phase: [phase0-plan.md](phase0-plan.md)
 
@@ -298,7 +318,7 @@ Step-by-step plan for this phase: [phase0-plan.md](phase0-plan.md)
 1. **Engine** — Harden the Phase 0 engine: sun windows, edge cases (no-sun days, far-field range), confidence hint. Exit: Phase 0 tests plus edge-case tests pass.
 2. **Offline MVP** — Area download into browser storage, service worker, the four screens. Exit: everything works in the laptop browser with the network off.
 3. **On the phone** — Serve over local HTTPS, install on an iPhone, download an area, take it on a real trip. Exit: works for 3 days with no signal.
-4. **v1: overlay** — WebGPU shadow casting, overlay modes, spot query, saved spots. Exit: overlay meets the 10 s budget and agrees with point queries.
+4. **v1: overlay** — Starts from the Phase 0 CPU prototype. Adds the overlay over downloaded areas (20 × 20 km at 30 m, works offline), WebGPU only if the CPU path misses the budget on the iPhone, isochrones, the full spot query, saved spots and observer height. Exit: overlay meets the 10 s budget and agrees with point queries.
 5. **Later, if needed** — Free static host for easy updates; Copernicus data for coverage outside the US.
 
 **Open questions**
@@ -314,6 +334,7 @@ Step-by-step plan for this phase: [phase0-plan.md](phase0-plan.md)
 | No horizon correction by the user | Trees accepted as a known accuracy limit, handled by the confidence hint; not tested in Phase 0 |
 | US first, browser-installed app, no hosting | See Data sources and Architecture |
 | iPhone only (Safari); no Android for now | Install from the laptop over Wi-Fi with a locally trusted HTTPS certificate (iPhone has no USB option); WebGPU and storage persistence in Safari are checked in Phase 0 |
+| Sun overlay prototype pulled into Phase 0 (Dec 2026) | Built in step 1 next to the point query, so the field steps can also judge whether the overlay helps pick a campsite. Step 2's offline area must carry the data the overlay needs. M4 shrinks to scaling it up, offline use, and the remaining overlay features |
 | Areas up to 20 × 20 km | About 20–30 MB per area; overlay grid of about 670 × 670 cells at 30 m, so 10 m is affordable later |
 | Licence (recommended): MIT OR Apache-2.0 | The Rust ecosystem's standard; Apache-2.0 adds a patent grant, MIT keeps reuse simple. Data keeps its own terms: USGS public domain, OpenStreetMap ODbL with attribution |
 | Commercial version: option kept open, not designed for | Only two cheap choices protect it: a permissive licence, and data-source addresses in a config file. All data used allows commercial use; at scale, the free public services would need replacing with self-hosted copies |
