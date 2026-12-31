@@ -11,7 +11,7 @@ import { installTip, openHelp } from './help.ts';
 interface Deps {
   map: MlMap;
   client: EngineClient;
-  getPoint: () => { lat: number; lon: number } | null;
+  getTarget: () => { lat: number; lon: number } | null;
   goTo: (lat: number, lon: number) => void;
   onAreasChanged: () => void;
 }
@@ -55,7 +55,7 @@ export function offlineMissing(): string[] {
 
 function updateButton() {
   const btn = $<HTMLButtonElement>('area-dl');
-  const p = deps.getPoint();
+  const p = deps.getTarget();
   const half = Number($<HTMLSelectElement>('area-size').value);
   const missing = offlineMissing();
   btn.disabled = downloading || !p || !navigator.onLine || missing.length > 0;
@@ -69,7 +69,7 @@ function updateButton() {
 }
 
 async function download() {
-  const p = deps.getPoint();
+  const p = deps.getTarget();
   if (!p || downloading) return;
   const half = Number($<HTMLSelectElement>('area-size').value);
   const name = $<HTMLInputElement>('area-name').value.trim() || `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;

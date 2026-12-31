@@ -6,8 +6,8 @@
  * Cells with no direct sun all day are hatched grey.
  */
 import type { Map as MlMap, ImageSource } from 'maplibre-gl';
-import type { SunOverlay } from '../engine/overlay.ts';
-import { formatTime } from '../engine/time.ts';
+import type { SunOverlay } from '../../engine/overlay.ts';
+import { formatTime } from '../../engine/time.ts';
 
 export type OverlayMode = 'off' | 'rise' | 'set' | 'hours' | 'lost';
 

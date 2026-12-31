@@ -11,13 +11,13 @@ const narrow = window.matchMedia('(max-width: 800px)');
 
 let panel: HTMLElement;
 let map: MlMap;
+let peekEnd: () => HTMLElement;
 let state: SheetState = 'peek';
 
 function heights(): Record<SheetState, number> {
   const vh = window.innerHeight;
   // Peek: everything down to the end of the date row.
-  const peekEnd = document.getElementById('peek-end')!;
-  const peek = Math.min(vh * 0.45, peekEnd.offsetTop + 4);
+  const peek = Math.min(vh * 0.45, peekEnd().offsetTop + 4);
   return { peek, half: Math.max(peek, vh * 0.55), full: vh * 0.92 };
 }
 
@@ -34,6 +34,11 @@ export function setSheet(s: SheetState): void {
   apply(heights()[s], true);
 }
 
+/** True on a phone while the sheet is at its lowest. */
+export function peeking(): boolean {
+  return narrow.matches && state === 'peek';
+}
+
 /** Recompute heights after the content above the peek line changed. */
 export function refreshSheet(): void {
   if (!narrow.matches) return;
@@ -43,8 +48,10 @@ export function refreshSheet(): void {
   apply(heights()[state], false);
 }
 
-export function setupSheet(m: MlMap): void {
+/** peekEnd: the element whose top marks how much of the panel stays visible at the lowest height. */
+export function setupSheet(m: MlMap, end: () => HTMLElement): void {
   map = m;
+  peekEnd = end;
   panel = document.getElementById('panel')!;
   const handle = document.getElementById('sheet-handle')!;
 
@@ -102,14 +109,7 @@ export function setupSheet(m: MlMap): void {
     queued = true;
     requestAnimationFrame(() => { queued = false; refreshSheet(); });
   });
-  const peekEnd = document.getElementById('peek-end')!;
-  for (const el of Array.from(panel.children)) {
-    if (el === peekEnd) break;
-    if (el !== handle) ro.observe(el);
-  }
-
-  // Tapping the times while peeking opens the details.
-  document.getElementById('result')!.addEventListener('click', () => { if (narrow.matches && state === 'peek') setSheet('half'); });
+  for (const el of panel.querySelectorAll('[data-above-peek]')) ro.observe(el);
 
   layout();
 }

@@ -1,7 +1,7 @@
 /** 360° horizon chart: skyline profile with the sun's path for the date drawn over it. */
-import type { Horizon } from '../engine/horizon.ts';
-import type { DayResult, SunPathPoint } from '../engine/crossings.ts';
-import { formatTime } from '../engine/time.ts';
+import type { Horizon } from '../../engine/horizon.ts';
+import type { DayResult, SunPathPoint } from '../../engine/crossings.ts';
+import { formatTime } from '../../engine/time.ts';
 
 const NS = 'http://www.w3.org/2000/svg';
 const W = 720, H = 280;
