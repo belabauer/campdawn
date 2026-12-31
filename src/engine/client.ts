@@ -104,6 +104,13 @@ export class EngineClient {
     return this.send({ kind: 'morning', ...area, spots, ...rule }, onProgress);
   }
 
+  /** Nobody wants the morning check any more: stop it and its terrain download. */
+  stopMorning(): void {
+    this.pending.morning?.reject(new Error('superseded'));
+    delete this.pending.morning;
+    this.worker?.postMessage({ kind: 'stop-morning' });
+  }
+
   /** Fetch and store roads and land for campsite search, for an area already on the device. */
   addCampsiteData(areaId: string, onProgress?: (m: string) => void): Promise<AreaMeta> {
     return this.send({ kind: 'campsite', areaId }, onProgress);

@@ -89,6 +89,10 @@ export function boxSizeM(b: BBox): { width: number; height: number } {
   };
 }
 
+export function boxInside(box: BBox, outer: BBox): boolean {
+  return box.west >= outer.west && box.east <= outer.east && box.south >= outer.south && box.north <= outer.north;
+}
+
 /** Shrinks a box around its centre so neither side exceeds `maxM`. */
 export function limitBox(b: BBox, maxM: number): BBox {
   const { width, height } = boxSizeM(b);

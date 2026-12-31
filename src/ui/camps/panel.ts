@@ -7,7 +7,7 @@ import type { Criterion, SearchSpec } from '../../engine/camps/spec.ts';
 import type { Position } from '../../engine/camps/terrain.ts';
 import type { WorkerRequest, WorkerResponse } from '../../engine/camps/worker.ts';
 import { AREA_HALF_KM } from '../../engine/area.ts';
-import { boxSizeM, limitBox, M_PER_MILE, type BBox } from '../../engine/geo.ts';
+import { boxInside, boxSizeM, limitBox, M_PER_MILE, type BBox } from '../../engine/geo.ts';
 import { areaForSearch, listAreas } from '../../engine/store.ts';
 import { $ } from '../dom.ts';
 import { campsHash } from '../link.ts';
@@ -67,6 +67,8 @@ export interface SpotSunSource {
   /** The date Sun mode is on, and changing it; the app has one date. */
   dateAt(lat: number, lon: number): string;
   setDate(iso: string, lat: number, lon: number): void;
+  /** Drop the morning check and any terrain it is still loading. */
+  stopMorning(): void;
   morning(
     area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
     minutes: number, onProgress: (message: string) => void,
@@ -202,6 +204,7 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
   }
 
   function runSearch() {
+    if (!morningOn()) sun.stopMorning();
     if (ready) worker?.postMessage({ type: 'search', id: ++searchId, spec: readSpec(ready).spec, limit: morningOn() ? MORNING_TRIES : 20 } satisfies WorkerRequest);
   }
 
@@ -261,11 +264,11 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     void startSearch(asked, !navigator.onLine);
   }
 
-  const storedFor = async (view: BBox) => areaForSearch(await listAreas().catch(() => []), view);
-
   /**
-   * Search a view: from a downloaded area if `useStored` and one covers it, else by downloading
-   * (which the 30-day cache may answer). `failed` says why downloading did not work.
+   * Search a view. A downloaded area that holds the whole search answers it at once, signal or
+   * not, as it does sun times. Otherwise it is downloaded (the 30-day cache may answer), unless
+   * `useStored`: then a download holding any part of the view will do. `failed` says why
+   * downloading did not work.
    */
   async function startSearch(view: BBox, useStored: boolean, failed?: string) {
     const id = ++areaId;
@@ -274,8 +277,12 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     loading = true;
     enable();
     say('Starting…');
-    const stored = useStored ? await storedFor(view) : null;
+    const limited = limitBox(view, MAX_SEARCH_M);
+    const areas = await listAreas().catch(() => []);
     if (id !== areaId) return;
+    const whole = areaForSearch(areas, limited);
+    const covered = !!whole && boxInside(limited, whole.area.bounds);
+    const stored = covered ? whole : useStored ? areaForSearch(areas, view) : null;
     if (failed && !stored) {
       loading = false;
       enable();
@@ -283,6 +290,7 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     }
 
     fromStored = !!stored;
+    const previous = JSON.stringify(area);
     const size = (box: BBox) => {
       const { width, height } = boxSizeM(box);
       return `${(width / M_PER_MILE).toFixed(0)} × ${(height / M_PER_MILE).toFixed(0)} mi`;
@@ -291,13 +299,14 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     if (stored) {
       area = limitBox(stored.box, MAX_SEARCH_M); // a download reaches a little past the largest search
       readyNote = `${failed ? `${failed}\n` : ''}Area ${size(area)} from the downloaded area "${stored.area.name}", saved ${new Date(stored.area.campsite!.fetched).toLocaleDateString()}`
-        + (longer(area) > 1.05 ? ' (the part of the view inside it)' : '');
+        + (longer(area) > 1.05 ? ` (the ${covered ? 'middle of the view' : 'part of the view inside it'})` : '');
     } else {
-      const limited = limitBox(view, MAX_SEARCH_M);
       const round = (v: number) => Math.round(v * 1000) / 1000;
       area = { west: round(limited.west), south: round(limited.south), east: round(limited.east), north: round(limited.north) };
       readyNote = `Area ${size(area)}${longer(area) > 1.05 ? ' (the middle of the view)' : ''}`;
     }
+    // The morning check of another area is no use now, nor is the terrain it is still loading.
+    if (JSON.stringify(area) !== previous) sun.stopMorning();
     const { west, south, east, north } = area;
     layers.showResults();
     layers.set('area', { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]] } });
@@ -436,6 +445,11 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     downloadTarget: () => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; },
     goTo() {},
     areasChanged() {},
-    resume() {},
+    // A resumed app may have slept past midnight: "today" is then another date.
+    resume() {
+      showDate();
+      if (morningOn() && ready && field('morningDate').value !== checkedDate) runSearch();
+      else fillSunLines();
+    },
   };
 }

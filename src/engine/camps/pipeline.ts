@@ -1,5 +1,5 @@
 /** Downloads an area and measures every candidate. Searching the result needs no network. */
-import { noCache, type Cache } from './cache.ts';
+import { MAX_AGE_MS, noCache, type Cache } from './cache.ts';
 import { placeCandidates } from './candidates.ts';
 import { deadEndDepth, SPUR_MIN_DEPTH_M } from './deadends.ts';
 import { loadBox } from '../dem-loader.ts';
@@ -17,7 +17,6 @@ import { waterTest } from './water.ts';
 export const DEM_MARGIN_M = 2500;
 /** 1/3″ elevation at half resolution: about 20 m cells. */
 const DEM_OVERVIEW = 1;
-const MAX_AGE_MS = 30 * 24 * 3600 * 1000;
 
 export interface Prepared {
   area: BBox;

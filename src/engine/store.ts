@@ -131,8 +131,8 @@ export function getGrid(areaId: string, tier: string): Promise<StoredGrid | unde
 }
 
 /**
- * For a search with no network: the area with campsite data that covers most of the
- * view, and the part of the view inside it. Slivers under 1 km across do not count.
+ * The area with campsite data that covers most of the view, and the part of the view
+ * inside it. A part under 1 km across does not count, unless it is the whole view.
  */
 export function areaForSearch(areas: AreaMeta[], view: AreaBounds): { area: AreaMeta; box: AreaBounds } | null {
   let best: { area: AreaMeta; box: AreaBounds } | null = null;
@@ -146,7 +146,8 @@ export function areaForSearch(areas: AreaMeta[], view: AreaBounds): { area: Area
     };
     if (box.east <= box.west || box.north <= box.south) continue;
     const { width, height } = boxSizeM(box);
-    if (width >= 1000 && height >= 1000 && width * height > most) {
+    const whole = box.west === view.west && box.east === view.east && box.south === view.south && box.north === view.north;
+    if ((whole || (width >= 1000 && height >= 1000)) && width * height > most) {
       most = width * height;
       best = { area, box };
     }

@@ -128,7 +128,14 @@ export function createSunMode(map: MlMap, client: EngineClient) {
   $('result').addEventListener('click', () => { if (peeking()) setSheet('half'); });
 
   // ---------- Flow ----------
-  async function setPoint(p: Point, onProgress?: (message: string) => void) {
+  /** The latest point query, finished or not. */
+  let latestQuery: Promise<void> = Promise.resolve();
+  function setPoint(p: Point, onProgress?: (message: string) => void): Promise<void> {
+    return (latestQuery = queryPoint(p, onProgress));
+  }
+
+  async function queryPoint(p: Point, onProgress?: (message: string) => void) {
+    lastError = '';
     state.point = p;
     state.tz = timeZoneAt(p.lat, p.lon);
     state.result = null;
@@ -365,7 +372,11 @@ export function createSunMode(map: MlMap, client: EngineClient) {
 
   /** What is already known about a spot on the date Sun mode shows. */
   function knownAt(lat: number, lon: number): SpotSun | null {
-    return spotTimes.get(timesKey({ lat, lon }, state.date ?? todayIn(timeZoneAt(lat, lon)))) ?? null;
+    const today = todayIn(timeZoneAt(lat, lon));
+    const date = state.date ?? today;
+    const known = spotTimes.get(timesKey({ lat, lon }, date));
+    // Worked out now: what was "tomorrow" when computed may be "today".
+    return known ? { ...known, day: dateLabel(date, today) } : null;
   }
 
   function renderHints(terr: DayResult, p: Point) {
@@ -420,16 +431,20 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     /** Sun times at a campsite spot, moving the pin there. A string says what went wrong; null, that another spot replaced this one. */
     async sunAt(lat: number, lon: number, onProgress: (message: string) => void): Promise<SpotSun | string | null> {
       const spot: Point = { lat, lon, source: 'spot' };
-      await setPoint(spot, onProgress);
+      void setPoint(spot, onProgress);
+      // A downloaded area arriving queries the same spot again: wait for that answer instead.
+      let query;
+      do { query = latestQuery; await query; } while (query !== latestQuery && state.point === spot);
       if (state.point !== spot) return null;
       if (state.result) return knownAt(lat, lon);
-      if (!state.flatOnly) return lastError;
+      if (!state.flatOnly) return lastError || 'Could not work out the sun here.';
       const date = currentDate();
       const [s, e] = localDayRange(date, state.tz);
       const flat = flatDay(s, e, lat, lon);
       return { ...describeTimes(flat, flat, date, todayIn(state.tz), state.tz), note: 'Flat horizon only: terrain not known here' };
     },
     knownAt,
+    stopMorning: () => client.stopMorning(),
     /** The date in use, as yyyy-mm-dd: today where the spot is, unless one was picked. */
     dateAt: (lat: number, lon: number) => isoDate(state.date ?? todayIn(timeZoneAt(lat, lon))),
     setDate(iso: string, lat: number, lon: number) {

@@ -1,6 +1,6 @@
 # campdawn plan: Camps mode (merging in Campspur)
 
-Dec 31, 2026 · steps 1–4 and 6 done on branch `camps-mode`, not published · step 5 dropped · not tried on an iPhone since step 1
+Dec 31, 2026 · steps 1–4 and 6 done and published from `main` · step 5 dropped · the offline search and the upgrade of saved areas are not yet checked on an iPhone
 
 ## Overview
 
@@ -217,7 +217,7 @@ Differences from the design: on phones the Camps sheet's half height is 45% of t
 
 **Done on the branch (Dec 31, 2026), except the iPhone check.** 80 tests pass. In a headless Chrome on the laptop, an area downloaded with the previous build survived the upgrade and took campsite data (2.1 MB). With no server and no outside hosts, after a reload, it ran a search (about 1 s), the morning sun filter and Sun mode. A fresh download was 22 MB, and deleting it removed its roads and land.
 
-Differences from the design: a search whose download fails while the device reads as online (weak signal) also falls back to a downloaded area. On a weak signal that fallback can be slow, since the road request has a 2 minute limit.
+Differences from the design: a downloaded area that holds the whole search answers it even online, so a weak signal costs nothing there; to get newer roads, download the area again. A search whose download fails while the device reads as online also falls back to a downloaded area that holds part of the view. The search cache keeps the latest 4 areas.
 
 ### 5. Remove Campspur
 

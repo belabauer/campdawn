@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { addCampsiteDataTo, downloadArea, packJson, unpackJson } from '../src/engine/area.ts';
+import { KEEP_AREAS, keptAreas, MAX_AGE_MS } from '../src/engine/camps/cache.ts';
 import { gridFromRings } from '../src/engine/camps/stored.ts';
 import { DEG, expandBox, M_PER_DEG_LAT } from '../src/engine/geo.ts';
 import { areaForSearch, type AreaMeta } from '../src/engine/store.ts';
@@ -110,6 +111,11 @@ describe('choosing a downloaded area for a search', () => {
     expect(found.box).toEqual({ west: -105, east: -104.9, south: 40.05, north: 40.15 });
   });
 
+  it('takes a view under 1 km across when the area holds all of it', () => {
+    const close = { west: -104.9, east: -104.895, south: 40.1, north: 40.105 };
+    expect(areaForSearch([area('a', -105)], close)!.box).toEqual(close);
+  });
+
   it('passes over areas without campsite data, unfinished ones and slivers', () => {
     expect(areaForSearch([
       area('old', -105.1, { campsite: undefined }),
@@ -117,5 +123,14 @@ describe('choosing a downloaded area for a search', () => {
       area('sliver', -105.249),
       area('elsewhere', -104),
     ], view)).toBeNull();
+  });
+});
+
+describe('the search download cache', () => {
+  it('keeps only the latest few areas, and none over a month old', () => {
+    const now = 10 * MAX_AGE_MS;
+    const index = Object.fromEntries(Array.from({ length: KEEP_AREAS + 2 }, (_, i) => [`area${i}`, now - i * 1000]));
+    expect(Object.keys(keptAreas(index, now))).toEqual(Array.from({ length: KEEP_AREAS }, (_, i) => `area${i}`));
+    expect(keptAreas({ old: now - MAX_AGE_MS - 1, fresh: now }, now)).toEqual({ fresh: now });
   });
 });

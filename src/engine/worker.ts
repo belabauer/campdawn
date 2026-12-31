@@ -18,6 +18,8 @@ export type WorkerRequest =
     start: number; end: number; stepMin: number; sweepHalfKm: number; displayHalfKm: number;
   }
   | { kind: 'download'; id: number; lat: number; lon: number; areaId: string; name: string; halfKm: number }
+  /** Nobody wants the morning check any more. */
+  | { kind: 'stop-morning'; id?: never }
   /** Add campsite search data to an area already stored. */
   | { kind: 'campsite'; id: number; areaId: string }
   | ({
@@ -50,6 +52,7 @@ ctx.onmessage = (e) => {
   // Downloads take minutes: run them beside the query queue, not in it.
   if (e.data.kind === 'download') { void download(e.data); return; }
   if (e.data.kind === 'campsite') { void campsite(e.data); return; }
+  if (e.data.kind === 'stop-morning') { delete latest.morning; dropUnfinishedRings(); return; }
   latest[e.data.kind] = e.data.id;
   running[e.data.kind]?.abort(new DOMException('superseded', 'AbortError'));
   // The morning filter takes seconds: it runs beside the queue and yields between spots.
@@ -87,7 +90,7 @@ type Rings = Awaited<ReturnType<typeof loadAreaRings>>;
 /** Terrain loaded for the campsite spots of one search. Point queries inside it use it too, so their times agree. */
 let searchRings: Rings | null = null;
 /** The load in progress or done, by area. A changed filter meanwhile waits for it rather than starting again. */
-let ringsLoad: { key: string; rings: Promise<Rings> } | null = null;
+let ringsLoad: { key: string; rings: Promise<Rings>; abort: AbortController } | null = null;
 let ringsProgress: (message: string) => void = () => {};
 
 const inside = (b: Rings['bounds'], p: { lat: number; lon: number }) => p.lon >= b.west && p.lon <= b.east && p.lat >= b.south && p.lat <= b.north;
@@ -95,13 +98,22 @@ const inside = (b: Rings['bounds'], p: { lat: number; lon: number }) => p.lon >=
 function loadRings(lat: number, lon: number, halfKm: number): Promise<Rings> {
   const key = `${lat},${lon},${halfKm}`;
   if (ringsLoad?.key !== key) {
+    dropUnfinishedRings();
     searchRings = null; // one area's terrain at a time
-    const rings = loadAreaRings(lat, lon, halfKm, (p) => ringsProgress(`Loading ${p.tier} terrain: ${p.tilesDone}/${p.tilesTotal} tiles`));
-    const mine = { key, rings };
+    const abort = new AbortController();
+    const rings = loadAreaRings(lat, lon, halfKm, (p) => ringsProgress(`Loading ${p.tier} terrain: ${p.tilesDone}/${p.tilesTotal} tiles`), abort.signal);
+    const mine = { key, rings, abort };
     ringsLoad = mine;
     rings.then((r) => { if (ringsLoad === mine) searchRings = r; }, () => { if (ringsLoad === mine) ringsLoad = null; });
   }
   return ringsLoad.rings;
+}
+
+/** Stop a terrain download nobody is waiting for, so it does not go on using data and memory. */
+function dropUnfinishedRings(): void {
+  if (!ringsLoad || searchRings) return;
+  ringsLoad.abort.abort();
+  ringsLoad = null;
 }
 
 async function morning(req: Extract<WorkerRequest, { kind: 'morning' }>): Promise<void> {

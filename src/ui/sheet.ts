@@ -131,6 +131,8 @@ export function setupSheet(m: MlMap, current: () => SheetMode): void {
     const h = heights();
     panel.style.height = `${Math.max(h.min, Math.min(h.full, startH + dy))}px`;
   });
+  // The system can take the touch over (a home gesture): settle back where the drag began.
+  handle.addEventListener('pointercancel', () => setSheet(state));
   handle.addEventListener('pointerup', (e) => {
     if (!handle.hasPointerCapture(e.pointerId)) return;
     handle.releasePointerCapture(e.pointerId);

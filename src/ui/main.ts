@@ -63,6 +63,7 @@ const camps = createCampsMode(map, {
   dateAt: sun.dateAt,
   setDate: sun.setDate,
   morning: sun.morning,
+  stopMorning: sun.stopMorning,
   open: (lat, lon) => {
     setMode('sun');
     if (sheetState() === 'min') setSheet('peek'); // the times are what was asked for
@@ -146,6 +147,7 @@ function locateMe() {
     (pos) => {
       const fix = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy: pos.coords.accuracy };
       showProgress(null);
+      showError(null); // an earlier try may have left one
       map.flyTo({ center: [fix.lon, fix.lat], zoom: Math.max(map.getZoom(), 13) });
       active().located(fix);
     },
