@@ -20,8 +20,6 @@ import { addLegend } from './legend.ts';
 
 /** How far down the ranked list the morning filter looks for its 20. */
 const MORNING_TRIES = 100;
-/** Rough size of an area's terrain download, to the nearest 5 MB. Near Flagstaff: 34–37 MB at ±6.6 km, 48–54 MB at ±10.2 km. */
-const terrainMB = (halfKm: number) => Math.round((10 + 4 * halfKm) / 5) * 5;
 /** Largest search: the same window as a downloaded area. */
 export const MAX_SEARCH_M = AREA_HALF_KM * 2000;
 /** Pavement further than this is beyond the downloaded roads. */
@@ -71,7 +69,7 @@ export interface SpotSunSource {
   setDate(iso: string, lat: number, lon: number): void;
   morning(
     area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
-    minutes: number, mayDownload: boolean, onProgress: (message: string) => void,
+    minutes: number, onProgress: (message: string) => void,
   ): Promise<MorningAnswer>;
 }
 
@@ -144,8 +142,8 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
 
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
   const morningOn = () => field('morning').checked;
-  /** Which run of the morning check is current, the area whose terrain may be downloaded, and the date last checked. */
-  let morningRun = 0, allowedArea = 0, checkedDate = '';
+  /** Which run of the morning check is current, and the date last checked. */
+  let morningRun = 0, checkedDate = '';
   const centre = (b: BBox) => ({ lat: (b.south + b.north) / 2, lon: (b.west + b.east) / 2 });
 
   /** The date box follows the app's one date. */
@@ -291,7 +289,7 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     };
     const longer = (box: BBox) => Math.max(boxSizeM(view).width / boxSizeM(box).width, boxSizeM(view).height / boxSizeM(box).height);
     if (stored) {
-      area = stored.box;
+      area = limitBox(stored.box, MAX_SEARCH_M); // a download reaches a little past the largest search
       readyNote = `${failed ? `${failed}\n` : ''}Area ${size(area)} from the downloaded area "${stored.area.name}", saved ${new Date(stored.area.campsite!.fetched).toLocaleDateString()}`
         + (longer(area) > 1.05 ? ' (the part of the view inside it)' : '');
     } else {
@@ -335,18 +333,14 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     const { width, height } = boxSizeM(ready);
     const area = { ...centre(ready), halfKm: Math.ceil(Math.max(width, height) / 200) / 10 + 0.2 };
     say(`${text}\nChecking morning sun…`);
-    const answer = await sun.morning(area, spots, hours * 60 + mins, allowedArea === areaId,
+    const answer = await sun.morning(area, spots, hours * 60 + mins,
       (message) => { if (run === morningRun) say(`${text}\n${message}`); });
     if (run !== morningRun || answer.kind === 'superseded') return;
-    if (answer.kind === 'error') return say(`${text}\n${answer.message}`, true);
-    if (answer.kind === 'needsTerrain') {
-      say(`${text}\nThe morning sun filter needs the terrain for this area: about ${terrainMB(area.halfKm)} MB to download.`);
-      list.append(el('li', '', button('Load terrain and check', 'btn camps-load', () => {
-        allowedArea = areaId;
-        list.replaceChildren();
-        void checkMorningSun(spots, text);
-      })));
-      return;
+    if (answer.kind === 'error') {
+      // No terrain is no reason to lose the search: list the spots, and say they are unfiltered.
+      const best = spots.slice(0, 20);
+      say(`${text}\nMorning sun not checked: ${answer.message}\nThe list has the best ${best.length} without it.`, true);
+      return listSpots(best);
     }
     const passing = spots.filter((_, i) => answer.passes[i]);
     const by = field('morningBy').value;

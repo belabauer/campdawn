@@ -23,7 +23,7 @@ export type WorkerRequest =
   | ({
     /** lat, lon, halfKm: the square that holds the spots. */
     kind: 'morning'; id: number; lat: number; lon: number; halfKm: number;
-    spots: { lat: number; lon: number }[]; mayDownload: boolean;
+    spots: { lat: number; lon: number }[];
   } & MorningRule);
 
 export type WorkerResponse =
@@ -31,8 +31,7 @@ export type WorkerResponse =
   | { kind: 'horizon'; id: number; type: 'done'; horizon: HorizonData; tiers: TierInfo[]; area: string | null; dataMs: number; horizonMs: number }
   | { kind: 'overlay'; id: number; type: 'done'; overlay: SunOverlay; cellM: number; area: string | null; dataMs: number; computeMs: number }
   | { kind: 'download' | 'campsite'; id: number; type: 'done'; area: Downloaded }
-  /** checked is null when the terrain would have to be downloaded and may not be. */
-  | { kind: 'morning'; id: number; type: 'done'; checked: Checked[] | null }
+  | { kind: 'morning'; id: number; type: 'done'; checked: Checked[] }
   | { kind: WorkerRequest['kind']; id: number; type: 'error'; message: string; stack?: string };
 
 const ctx = self as unknown as {
@@ -114,7 +113,6 @@ async function morning(req: Extract<WorkerRequest, { kind: 'morning' }>): Promis
     let tiers;
     if (stored) tiers = (await areaTiers(stored, req.lat)).tiers;
     else if (searchRings && req.spots.every((s) => inside(searchRings!.bounds, s))) tiers = searchRings.tiers;
-    else if (!req.mayDownload) { ctx.postMessage({ kind, id, type: 'done', checked: null }); return; }
     else {
       ringsProgress = say;
       tiers = (await loadRings(req.lat, req.lon, req.halfKm)).tiers;

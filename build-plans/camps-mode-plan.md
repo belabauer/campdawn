@@ -1,6 +1,6 @@
 # campdawn plan: Camps mode (merging in Campspur)
 
-Dec 31, 2026 · steps 1–3 and 6 done on branch `camps-mode`, not published · step 4 later · step 5 dropped
+Dec 31, 2026 · steps 1–4 and 6 done on branch `camps-mode`, not published · step 5 dropped · not tried on an iPhone since step 1
 
 ## Overview
 
@@ -60,7 +60,7 @@ Switching modes changes the panel only; the map stays as it is (changed after tr
 ```
 src/engine/            shared: dem, dem-loader, geo, net, store, area
 src/engine/camps/      roads, candidates, distance, deadends, terrain, land, water,
-                       search, spec, fetch, cache, pipeline, worker
+                       search, spec, fetch, cache, pipeline, stored, worker
 src/engine/            sun: horizon, crossings, overlay, time, sun, morning, worker
 src/ui/                shell: main, map-ui, sheet, offline, help, tiles, mode, link, units, dom, notices
 src/ui/sun/            panel, chart, sun-layer, controls
@@ -154,7 +154,7 @@ Not ticked: the code for these came over unchanged, but the situations did not c
 
 ## Steps
 
-Pushing to `main` publishes the site, so each step is built on a branch and merged when its exit check passes. The plan was to merge step 3 together with step 4, so the published app never has a Camps mode that fails offline. With step 4 put off, whether to publish before it is still to be decided. Every code step ends with `npm test` and `npm run build` passing.
+Pushing to `main` publishes the site, so each step is built on a branch and merged when its exit check passes. The plan was to merge step 3 together with step 4, so the published app never has a Camps mode that fails offline. Step 4 was built after step 6; publishing is still to be decided. Every code step ends with `npm test` and `npm run build` passing.
 
 ### 1. Check the two risks
 
@@ -206,8 +206,6 @@ Differences from the design: on phones the Camps sheet's half height is 45% of t
 
 ### 4. Offline campsite search
 
-**Put off** until after step 6.
-
 - Database version 2 and the `layers` store; download and delete them with the area.
 - **Add campsite data** for existing areas.
 - Build the search grid from stored rings.
@@ -217,6 +215,10 @@ Differences from the design: on phones the Camps sheet's half height is 45% of t
 
 **Exit:** with the network off, a downloaded area gives sun times and a campsite search, including after a reload. An area made with the old version still works after the upgrade, checked on the iPhone.
 
+**Done on the branch (Dec 31, 2026), except the iPhone check.** 80 tests pass. In a headless Chrome on the laptop, an area downloaded with the previous build survived the upgrade and took campsite data (2.1 MB). With no server and no outside hosts, after a reload, it ran a search (about 1 s), the morning sun filter and Sun mode. A fresh download was 22 MB, and deleting it removed its roads and land.
+
+Differences from the design: a search whose download fails while the device reads as online (weak signal) also falls back to a downloaded area. On a weak signal that fallback can be slow, since the road request has a 2 minute limit.
+
 ### 5. Remove Campspur
 
 **Dropped** (Dec 31, 2026). The repository is private and there is nothing wrong with keeping it.
@@ -224,7 +226,7 @@ Differences from the design: on phones the Camps sheet's half height is 45% of t
 ### 6. Connect the modes
 
 - Sun times on spot details.
-- **Morning sun** filter. Inside a downloaded area it reads stored data. Online it needs the elevation rings for the searched area (34–54 MB downloaded near Flagstaff, depending on the area), so it says how much and asks first.
+- **Morning sun** filter. Inside a downloaded area it reads stored data. Online it needs the elevation rings for the searched area (34–54 MB downloaded near Flagstaff, depending on the area). It first asked before loading them; that second step was removed, so ticking the filter is the go-ahead.
 
 **Tests added:** on synthetic terrain, the filter keeps the east-facing spot and drops the one behind a ridge; it stops after 20 passes or 100 tries; clock times across a change of clocks.
 

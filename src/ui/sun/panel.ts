@@ -35,7 +35,6 @@ interface Point { lat: number; lon: number; source: 'map' | 'gps' | 'link' | 'ty
 export type MorningAnswer =
   /** Whether each spot checked, in the order given, has direct sun in time. */
   | { kind: 'done'; passes: boolean[]; day: string }
-  | { kind: 'needsTerrain' }
   | { kind: 'error'; message: string }
   | { kind: 'superseded' };
 
@@ -442,7 +441,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     /** Which of these spots have direct sun by a clock time, working down the list. */
     async morning(
       area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
-      minutes: number, mayDownload: boolean, onProgress: (message: string) => void,
+      minutes: number, onProgress: (message: string) => void,
     ): Promise<MorningAnswer> {
       const tz = timeZoneAt(area.lat, area.lon);
       const today = todayIn(tz);
@@ -450,8 +449,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       const [start, end] = localDayRange(date, tz);
       const rule = { start, end, by: localTime(date, minutes, tz), eyeHeight: EYE_HEIGHT, want: 20, tries: 100 };
       try {
-        const checked = await client.morning(area, spots.map((s) => ({ lat: s.lat, lon: s.lon })), rule, mayDownload, onProgress);
-        if (!checked) return { kind: 'needsTerrain' };
+        const checked = await client.morning(area, spots.map((s) => ({ lat: s.lat, lon: s.lon })), rule, onProgress);
         for (const c of checked) spotTimes.set(timesKey(c, date), describeTimes(c.day, flatDay(start, end, c.lat, c.lon), date, today, tz));
         return { kind: 'done', passes: checked.map((c) => c.passes), day: dateLabel(date, today) };
       } catch (err) {

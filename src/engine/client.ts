@@ -96,12 +96,12 @@ export class EngineClient {
     return this.send({ kind: 'overlay', lat, lon, start, end, ...opts }, onProgress);
   }
 
-  /** The "direct sun by" filter. Null: the terrain would have to be downloaded and may not be. */
+  /** The "direct sun by" filter; downloads the area's terrain unless it is already at hand. */
   morning(
     area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
-    rule: MorningRule, mayDownload: boolean, onProgress?: (m: string) => void,
-  ): Promise<Checked[] | null> {
-    return this.send({ kind: 'morning', ...area, spots, mayDownload, ...rule }, onProgress);
+    rule: MorningRule, onProgress?: (m: string) => void,
+  ): Promise<Checked[]> {
+    return this.send({ kind: 'morning', ...area, spots, ...rule }, onProgress);
   }
 
   /** Fetch and store roads and land for campsite search, for an area already on the device. */

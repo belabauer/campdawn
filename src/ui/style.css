@@ -211,7 +211,6 @@ body.mode-sun .camps-more { display: none; }
 .camps-results button:hover, .camps-results button:focus-visible { background: var(--bg); }
 .camps-rank { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font: 700 12px system-ui, sans-serif; color: #fff; background: #1f6f43; border: 2px solid #fff; box-shadow: 0 0 2px #000; cursor: pointer; }
 .camps-results button .camps-rank { width: 24px; }
-.camps-results button.camps-load { justify-content: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-weight: 600; }
 .camps-rank.active { background: #d1495b; }
 .camps-sub, .camps-warn { display: block; font-size: 12px; color: var(--muted); }
 .camps-warn { color: var(--warn); }
