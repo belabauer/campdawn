@@ -58,8 +58,13 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     position: fixed; left: 0; right: 0; bottom: 0; height: 40dvh; z-index: 5;
     border-left: 0; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0;
     box-shadow: 0 -4px 18px rgba(0,0,0,0.14); overscroll-behavior: contain; padding-top: 0; gap: 10px;
+    --safe-bottom: env(safe-area-inset-bottom, 0px); /* read by sheet.ts */
   }
   #panel.sheet-peek { overflow: hidden; }
+  /* Minimized: the handle only, with more of it to take hold of. */
+  #panel.sheet-min { overflow: hidden; padding-bottom: var(--safe-bottom); }
+  #panel.sheet-min > :not(.sheet-handle) { visibility: hidden; }
+  #panel.sheet-min .sheet-handle { padding: 14px 0; }
   .sheet-handle { display: flex; flex: none; justify-content: center; position: sticky; top: 0; z-index: 2; background: var(--panel); border: 0; margin: 0 -16px; padding: 8px 0 8px; touch-action: none; cursor: grab; }
   .sheet-handle span { width: 40px; height: 5px; border-radius: 3px; background: var(--line); }
   #panel header.bar h1 { display: none; }

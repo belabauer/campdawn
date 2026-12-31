@@ -1,11 +1,19 @@
 /**
  * On narrow screens the panel is a bottom sheet over a full-screen map, with
- * three resting heights: peek (what the mode needs most), half, and full. Drag the
- * handle, or tap it, to move between them. Wide screens keep the side panel.
+ * four resting heights: min (only the handle), peek (what the mode needs most),
+ * half, and full. Swipe the handle to step between them, or tap it to move up
+ * from min and then cycle peek, half, full. Wide screens keep the side panel.
  */
 import type { Map as MlMap } from 'maplibre-gl';
 
-export type SheetState = 'peek' | 'half' | 'full';
+export type SheetState = 'min' | 'peek' | 'half' | 'full';
+
+/** Lowest first. */
+const ORDER: SheetState[] = ['min', 'peek', 'half', 'full'];
+/** Room for the handle alone, above the home indicator. */
+const MIN_PX = 34;
+/** A swipe longer than this always moves at least one step. */
+const SWIPE_PX = 30;
 
 /** What the sheet needs to know about the mode in the panel. */
 export interface SheetMode { peekHeight(): number; mapAboveSheet: boolean }
@@ -21,8 +29,9 @@ function heights(): Record<SheetState, number> {
   const vh = window.innerHeight;
   // Peek: what the mode wants in view at the lowest height (sun times and date, or the search button and status).
   const peek = Math.min(vh * 0.45, mode().peekHeight());
+  const inset = parseFloat(getComputedStyle(panel).getPropertyValue('--safe-bottom')) || 0;
   // Where the map ends at the sheet, leave it the larger share: it is what gets searched.
-  return { peek, half: Math.max(peek, vh * (mode().mapAboveSheet ? 0.45 : 0.55)), full: vh * 0.92 };
+  return { min: MIN_PX + inset, peek, half: Math.max(peek, vh * (mode().mapAboveSheet ? 0.45 : 0.55)), full: vh * 0.92 };
 }
 
 function apply(h: number, animate: boolean) {
@@ -30,15 +39,22 @@ function apply(h: number, animate: boolean) {
   panel.style.height = `${h}px`;
 }
 
-/** How far the map reaches down: to the peek line, or to the top of the sheet. */
+let placedMin = false;
+
+/** How far the map reaches down: to the minimized or peek line, or to the top of the sheet. */
 function placeMap(): void {
   const h = heights();
   const root = document.documentElement.style;
-  root.setProperty('--peek', `${Math.round(h.peek)}px`);
+  const before = map.getContainer().clientHeight;
+  root.setProperty('--peek', `${Math.round(state === 'min' ? h.min : h.peek)}px`);
   // A full sheet covers the map instead of squeezing it to a sliver.
-  if (mode().mapAboveSheet) root.setProperty('--map-bottom', `${Math.round(state === 'peek' ? h.peek : h.half)}px`);
+  if (mode().mapAboveSheet) root.setProperty('--map-bottom', `${Math.round(state === 'full' ? h.half : h[state])}px`);
   else root.removeProperty('--map-bottom');
   map.resize();
+  // Minimizing uncovers more map below; what was on screen stays where it was.
+  const grew = map.getContainer().clientHeight - before;
+  if (grew && placedMin !== (state === 'min')) map.panBy([0, grew / 2], { duration: 0 });
+  placedMin = state === 'min';
 }
 
 export const narrowScreen = () => narrow.matches;
@@ -47,8 +63,9 @@ export const sheetState = (): SheetState => state;
 export function setSheet(s: SheetState): void {
   if (!narrow.matches) return;
   state = s;
+  panel.classList.toggle('sheet-min', s === 'min');
   panel.classList.toggle('sheet-peek', s === 'peek');
-  if (s === 'peek') panel.scrollTop = 0;
+  if (s === 'min' || s === 'peek') panel.scrollTop = 0;
   apply(heights()[s], true);
   placeMap();
 }
@@ -78,7 +95,7 @@ export function setupSheet(m: MlMap, current: () => SheetMode): void {
       refreshSheet();
       setSheet(state);
     } else {
-      panel.classList.remove('sheet', 'sheet-peek');
+      panel.classList.remove('sheet', 'sheet-min', 'sheet-peek');
       panel.style.height = '';
       document.documentElement.style.removeProperty('--peek');
       document.documentElement.style.removeProperty('--map-bottom');
@@ -88,11 +105,17 @@ export function setupSheet(m: MlMap, current: () => SheetMode): void {
   narrow.addEventListener('change', layout);
   window.addEventListener('resize', () => refreshSheet());
 
-  const cycle = () => setSheet(state === 'peek' ? 'half' : state === 'half' ? 'full' : 'peek');
-  // Keyboard activation: a click that no pointer made.
+  const cycle = () => setSheet(state === 'min' ? 'peek' : state === 'peek' ? 'half' : state === 'half' ? 'full' : 'peek');
+  const step = (by: 1 | -1) => ORDER[Math.max(0, Math.min(ORDER.length - 1, ORDER.indexOf(state) + by))];
+  // Keyboard activation: a click that no pointer made. The arrows step like a swipe.
   handle.addEventListener('click', (e) => { if (e.detail === 0) cycle(); });
+  handle.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    setSheet(step(e.key === 'ArrowUp' ? 1 : -1));
+  });
 
-  // Drag the handle; a short tap cycles peek → half → full → peek.
+  // Drag the handle; a short tap cycles.
   let startY = 0, startH = 0, moved = false;
   handle.addEventListener('pointerdown', (e) => {
     if (!narrow.matches) return;
@@ -104,9 +127,9 @@ export function setupSheet(m: MlMap, current: () => SheetMode): void {
     if (!handle.hasPointerCapture(e.pointerId)) return;
     const dy = startY - e.clientY;
     if (Math.abs(dy) > 4) moved = true;
-    if (moved) panel.classList.remove('sheet-peek'); // dragging up needs what peek hides
+    if (moved) panel.classList.remove('sheet-min', 'sheet-peek'); // dragging up needs what these hide
     const h = heights();
-    panel.style.height = `${Math.max(h.peek, Math.min(h.full, startH + dy))}px`;
+    panel.style.height = `${Math.max(h.min, Math.min(h.full, startH + dy))}px`;
   });
   handle.addEventListener('pointerup', (e) => {
     if (!handle.hasPointerCapture(e.pointerId)) return;
@@ -115,13 +138,12 @@ export function setupSheet(m: MlMap, current: () => SheetMode): void {
     // Snap to the nearest resting height, leaning toward the drag direction.
     const now = panel.getBoundingClientRect().height, h = heights();
     const up = now > startH;
-    const order: SheetState[] = ['peek', 'half', 'full'];
     let best: SheetState = state, bestD = Infinity;
-    for (const s of order) {
+    for (const s of ORDER) {
       const d = Math.abs(h[s] - now) - (up === (h[s] > startH) ? 40 : 0);
       if (d < bestD) { bestD = d; best = s; }
     }
-    setSheet(best);
+    setSheet(best === state && Math.abs(now - startH) > SWIPE_PX ? step(up ? 1 : -1) : best);
   });
 
   // Anything above the peek line that appears or changes size (the update line, an

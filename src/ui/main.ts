@@ -14,7 +14,7 @@ import { parseCampsHash } from './link.ts';
 import type { AppMode, ModeId } from './mode.ts';
 import { showError, showProgress } from './notices.ts';
 import { setupOffline, refreshAreas, updateButton } from './offline.ts';
-import { refreshSheet, setSheet, setupSheet } from './sheet.ts';
+import { refreshSheet, setSheet, setupSheet, sheetState } from './sheet.ts';
 import { createSunMode, EXAMPLE, savedSunView } from './sun/panel.ts';
 import { registerTopoProtocol, TOPO_TILES } from './tiles.ts';
 
@@ -65,6 +65,7 @@ const camps = createCampsMode(map, {
   morning: sun.morning,
   open: (lat, lon) => {
     setMode('sun');
+    if (sheetState() === 'min') setSheet('peek'); // the times are what was asked for
     sun.pinSpot(lat, lon);
   },
 });
@@ -151,6 +152,7 @@ function locateMe() {
     (err) => {
       showProgress(null);
       console.warn('Location failed', err.code, err.message);
+      if (sheetState() === 'min') setSheet('peek'); // the message is in the panel
       showError(locationErrorMessage(err));
       if (locationNeedsInstall(err)) {
         const how = document.createElement('button');
