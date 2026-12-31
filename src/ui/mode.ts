@@ -9,8 +9,8 @@ export interface AppMode {
   peekHeight(): number;
   /** On phones: the map ends where the sheet begins, instead of running behind it. */
   readonly mapAboveSheet: boolean;
-  /** The offline panel's download button, what it says with nowhere to download, and a line under it. */
-  readonly words: { button: string; nowhere: string; note: string };
+  /** The offline panel's download button, and what it says with nowhere to download. */
+  readonly words: { button: string; nowhere: string };
   /** The mode's panel was switched to. */
   enter(): void;
   leave(): void;

@@ -2,13 +2,15 @@
 import { browserCache } from './cache.ts';
 import { managerOf } from './land.ts';
 import { prepare, type Prepared } from './pipeline.ts';
+import { prepareStored } from './stored.ts';
 import { search, type SearchResult } from './search.ts';
 import type { SearchSpec } from './spec.ts';
 import type { BBox } from '../geo.ts';
 import type { Feature, FeatureCollection } from 'geojson';
 
 export type WorkerRequest =
-  | { type: 'prepare'; id: number; area: BBox }
+  /** stored: search a downloaded area's data (its id) instead of downloading. */
+  | { type: 'prepare'; id: number; area: BBox; stored?: string }
   | { type: 'search'; id: number; spec: SearchSpec; limit: number };
 
 export type WorkerResponse =
@@ -34,9 +36,10 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     }
     running?.abort();
     const ctrl = (running = new AbortController());
-    const next = await prepare(req.area, cache, (message) => {
-      if (!ctrl.signal.aborted) send({ type: 'progress', id: req.id, message });
-    }, ctrl.signal);
+    const say = (message: string) => { if (!ctrl.signal.aborted) send({ type: 'progress', id: req.id, message }); };
+    const next = req.stored
+      ? await prepareStored(req.area, req.stored, say)
+      : await prepare(req.area, cache, say, ctrl.signal);
     if (ctrl.signal.aborted) return;
     data = next;
     send({

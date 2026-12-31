@@ -4,7 +4,10 @@
  * - areas: one record per downloaded area (metadata).
  * - grids: the packed elevation rings of an area, key "<areaId>/<tier>".
  * - tiles: topo map tiles, key "z/x/y", shared between areas (each lists the areas using it).
+ * - layers: the campsite search data of an area (gzipped JSON), key "<areaId>/<name>". Added in version 2.
  */
+
+import { boxSizeM } from './geo.ts';
 
 export interface AreaBounds { west: number; east: number; south: number; north: number }
 
@@ -21,6 +24,8 @@ export interface AreaMeta {
   bytes: number;
   tiles: number;
   missingTiles: number;
+  /** Set once roads and land for campsite search are stored; its bytes are part of `bytes`. */
+  campsite?: { bytes: number; fetched: number };
 }
 
 export interface StoredGrid {
@@ -37,12 +42,15 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 function open(): Promise<IDBDatabase> {
   if (!dbPromise) {
     const p: Promise<IDBDatabase> = new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => {
+      const req = indexedDB.open(DB_NAME, 2);
+      req.onupgradeneeded = (e) => {
         const d = req.result;
-        d.createObjectStore('areas', { keyPath: 'id' });
-        d.createObjectStore('grids');
-        d.createObjectStore('tiles');
+        if (e.oldVersion < 1) {
+          d.createObjectStore('areas', { keyPath: 'id' });
+          d.createObjectStore('grids');
+          d.createObjectStore('tiles');
+        }
+        d.createObjectStore('layers');
       };
       req.onsuccess = () => {
         const d = req.result;
@@ -122,6 +130,56 @@ export function getGrid(areaId: string, tier: string): Promise<StoredGrid | unde
   return get<StoredGrid>('grids', `${areaId}/${tier}`);
 }
 
+/**
+ * For a search with no network: the area with campsite data that covers most of the
+ * view, and the part of the view inside it. Slivers under 1 km across do not count.
+ */
+export function areaForSearch(areas: AreaMeta[], view: AreaBounds): { area: AreaMeta; box: AreaBounds } | null {
+  let best: { area: AreaMeta; box: AreaBounds } | null = null;
+  let most = 0;
+  for (const area of areas) {
+    if (area.status !== 'ready' || !area.campsite) continue;
+    const b = area.bounds;
+    const box = {
+      west: Math.max(view.west, b.west), south: Math.max(view.south, b.south),
+      east: Math.min(view.east, b.east), north: Math.min(view.north, b.north),
+    };
+    if (box.east <= box.west || box.north <= box.south) continue;
+    const { width, height } = boxSizeM(box);
+    if (width >= 1000 && height >= 1000 && width * height > most) {
+      most = width * height;
+      best = { area, box };
+    }
+  }
+  return best;
+}
+
+/**
+ * Store an area's campsite search data and note it on the area, in one step.
+ * Null if the area has been deleted meanwhile: nothing is written then.
+ */
+export function putLayers(areaId: string, layers: Record<string, ArrayBuffer>, fetched: number): Promise<AreaMeta | null> {
+  return run(async (d) => {
+    const tx = d.transaction(['areas', 'layers'], 'readwrite');
+    let saved: AreaMeta | null = null;
+    const req = tx.objectStore('areas').get(areaId);
+    req.onsuccess = () => {
+      const meta = req.result as AreaMeta | undefined;
+      if (!meta) return;
+      const bytes = Object.values(layers).reduce((sum, b) => sum + b.byteLength, 0);
+      for (const [name, data] of Object.entries(layers)) tx.objectStore('layers').put(data, `${areaId}/${name}`);
+      saved = { ...meta, bytes: meta.bytes - (meta.campsite?.bytes ?? 0) + bytes, campsite: { bytes, fetched } };
+      tx.objectStore('areas').put(saved);
+    };
+    await done(tx);
+    return saved;
+  });
+}
+
+export function getLayer(areaId: string, name: string): Promise<ArrayBuffer | undefined> {
+  return get<ArrayBuffer>('layers', `${areaId}/${name}`);
+}
+
 export async function getTile(z: number, x: number, y: number): Promise<{ data: ArrayBuffer; type: string } | undefined> {
   const t = await get<StoredTile>('tiles', `${z}/${x}/${y}`);
   return t ? { data: t.data, type: t.type } : undefined;
@@ -151,15 +209,17 @@ export function putTile(areaId: string, z: number, x: number, y: number, data: A
   });
 }
 
-/** Delete an area, its elevation, and the tiles no other area uses. */
+/** Delete an area, its elevation and campsite data, and the tiles no other area uses. */
 export function deleteArea(id: string): Promise<void> {
   return run((d) => deleteIn(d, id));
 }
 
 function deleteIn(d: IDBDatabase, id: string): Promise<void> {
-  const tx = d.transaction(['areas', 'grids', 'tiles'], 'readwrite');
+  const tx = d.transaction(['areas', 'grids', 'tiles', 'layers'], 'readwrite');
   tx.objectStore('areas').delete(id);
-  tx.objectStore('grids').delete(IDBKeyRange.bound(`${id}/`, `${id}/￿`));
+  const own = IDBKeyRange.bound(`${id}/`, `${id}/￿`);
+  tx.objectStore('grids').delete(own);
+  tx.objectStore('layers').delete(own);
   const tiles = tx.objectStore('tiles');
   const cur = tiles.openCursor();
   cur.onsuccess = () => {

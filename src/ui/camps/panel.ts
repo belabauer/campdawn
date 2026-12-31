@@ -8,6 +8,7 @@ import type { Position } from '../../engine/camps/terrain.ts';
 import type { WorkerRequest, WorkerResponse } from '../../engine/camps/worker.ts';
 import { AREA_HALF_KM } from '../../engine/area.ts';
 import { boxSizeM, limitBox, M_PER_MILE, type BBox } from '../../engine/geo.ts';
+import { areaForSearch, listAreas } from '../../engine/store.ts';
 import { $ } from '../dom.ts';
 import { campsHash } from '../link.ts';
 import type { AppMode } from '../mode.ts';
@@ -232,7 +233,7 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     if (m.type === 'progress') return say(m.message);
     loading = false;
     enable();
-    if (m.type === 'error') return say(m.message, true);
+    if (m.type === 'error') return searchFailed(m.message);
     ready = area;
     layers.set('roads', m.roads);
     layers.set('land', m.land);
@@ -242,28 +243,67 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     runSearch();
   }
 
+  function searchFailed(message: string) {
+    if (fromStored) return say(message, true);
+    const why = navigator.onLine ? message : 'No network, and no downloaded area with campsite data covers this view.';
+    // A weak signal reads as online: a download that covers the view can still answer.
+    void startSearch(asked!, true, why);
+  }
+
+  /** The view the latest search was asked for, and whether it is reading a download. */
+  let asked: BBox | null = null, fromStored = false;
+
   function searchView() {
     // A full sheet covers the map: come down so the status and the area can be seen.
     if (narrowScreen() && sheetState() === 'full') setSheet('half');
     $('panel').scrollTo({ top: 0, behavior: 'smooth' });
     // On phones the map ends where the sheet begins, so this is what is on screen.
     const b = map.getBounds();
-    const view = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
-    const limited = limitBox(view, MAX_SEARCH_M);
-    const round = (v: number) => Math.round(v * 1000) / 1000;
-    area = { west: round(limited.west), south: round(limited.south), east: round(limited.east), north: round(limited.north) };
-    const { width, height } = boxSizeM(area);
-    const clipped = boxSizeM(view).width > MAX_SEARCH_M * 1.05 || boxSizeM(view).height > MAX_SEARCH_M * 1.05;
-    readyNote = `Area ${(width / M_PER_MILE).toFixed(0)} × ${(height / M_PER_MILE).toFixed(0)} mi${clipped ? ' (the middle of the view)' : ''}`;
-    const { west, south, east, north } = area;
-    layers.showResults();
-    layers.set('area', { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]] } });
+    asked = { west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() };
+    void startSearch(asked, !navigator.onLine);
+  }
+
+  const storedFor = async (view: BBox) => areaForSearch(await listAreas().catch(() => []), view);
+
+  /**
+   * Search a view: from a downloaded area if `useStored` and one covers it, else by downloading
+   * (which the 30-day cache may answer). `failed` says why downloading did not work.
+   */
+  async function startSearch(view: BBox, useStored: boolean, failed?: string) {
+    const id = ++areaId;
     ready = null;
     showResults(null);
     loading = true;
     enable();
     say('Starting…');
-    (worker ??= startWorker()).postMessage({ type: 'prepare', id: ++areaId, area } satisfies WorkerRequest);
+    const stored = useStored ? await storedFor(view) : null;
+    if (id !== areaId) return;
+    if (failed && !stored) {
+      loading = false;
+      enable();
+      return say(failed, true);
+    }
+
+    fromStored = !!stored;
+    const size = (box: BBox) => {
+      const { width, height } = boxSizeM(box);
+      return `${(width / M_PER_MILE).toFixed(0)} × ${(height / M_PER_MILE).toFixed(0)} mi`;
+    };
+    const longer = (box: BBox) => Math.max(boxSizeM(view).width / boxSizeM(box).width, boxSizeM(view).height / boxSizeM(box).height);
+    if (stored) {
+      area = stored.box;
+      readyNote = `${failed ? `${failed}\n` : ''}Area ${size(area)} from the downloaded area "${stored.area.name}", saved ${new Date(stored.area.campsite!.fetched).toLocaleDateString()}`
+        + (longer(area) > 1.05 ? ' (the part of the view inside it)' : '');
+    } else {
+      const limited = limitBox(view, MAX_SEARCH_M);
+      const round = (v: number) => Math.round(v * 1000) / 1000;
+      area = { west: round(limited.west), south: round(limited.south), east: round(limited.east), north: round(limited.north) };
+      readyNote = `Area ${size(area)}${longer(area) > 1.05 ? ' (the middle of the view)' : ''}`;
+    }
+    const { west, south, east, north } = area;
+    layers.showResults();
+    layers.set('area', { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]] } });
+    (worker ??= startWorker()).postMessage({ type: 'prepare', id, area, stored: stored?.area.id } satisfies WorkerRequest);
   }
 
   function showResults(result: SearchResult | null, ms = 0) {
@@ -381,7 +421,7 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
       return $('camps-peek-end').offsetTop - hidden + 4;
     },
     mapAboveSheet: true,
-    words: { button: 'Download area around the middle of the map', nowhere: '', note: 'Campsite search still needs a connection.' },
+    words: { button: 'Download area around the middle of the map', nowhere: '' },
     popupOpen: () => markers.some((m) => m.getPopup()?.isOpen()),
     // The results stay on the map in both modes; only the panel is Camps mode's own.
     enter() {

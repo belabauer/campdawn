@@ -4,9 +4,9 @@
  * crossings for a point are cheap and run on the main thread.
  */
 import { loadTiers, type TierInfo } from './dem-loader.ts';
-import { areaTiers, downloadArea, loadAreaRings } from './area.ts';
+import { addCampsiteDataTo, areaTiers, downloadArea, loadAreaRings, type Downloaded } from './area.ts';
 import { checkMorning, type Checked, type MorningRule } from './morning.ts';
-import { areaAt, deleteArea, type AreaMeta } from './store.ts';
+import { areaAt, deleteArea, listAreas, type AreaMeta } from './store.ts';
 import { cropGrid } from './dem.ts';
 import { computeHorizon, type HorizonData } from './horizon.ts';
 import { computeSunOverlay, type SunOverlay } from './overlay.ts';
@@ -18,6 +18,8 @@ export type WorkerRequest =
     start: number; end: number; stepMin: number; sweepHalfKm: number; displayHalfKm: number;
   }
   | { kind: 'download'; id: number; lat: number; lon: number; areaId: string; name: string; halfKm: number }
+  /** Add campsite search data to an area already stored. */
+  | { kind: 'campsite'; id: number; areaId: string }
   | ({
     /** lat, lon, halfKm: the square that holds the spots. */
     kind: 'morning'; id: number; lat: number; lon: number; halfKm: number;
@@ -28,7 +30,7 @@ export type WorkerResponse =
   | { kind: WorkerRequest['kind']; id: number; type: 'progress'; message: string; fraction?: number }
   | { kind: 'horizon'; id: number; type: 'done'; horizon: HorizonData; tiers: TierInfo[]; area: string | null; dataMs: number; horizonMs: number }
   | { kind: 'overlay'; id: number; type: 'done'; overlay: SunOverlay; cellM: number; area: string | null; dataMs: number; computeMs: number }
-  | { kind: 'download'; id: number; type: 'done'; area: AreaMeta }
+  | { kind: 'download' | 'campsite'; id: number; type: 'done'; area: Downloaded }
   /** checked is null when the terrain would have to be downloaded and may not be. */
   | { kind: 'morning'; id: number; type: 'done'; checked: Checked[] | null }
   | { kind: WorkerRequest['kind']; id: number; type: 'error'; message: string; stack?: string };
@@ -48,6 +50,7 @@ let queue: Promise<void> = Promise.resolve();
 ctx.onmessage = (e) => {
   // Downloads take minutes: run them beside the query queue, not in it.
   if (e.data.kind === 'download') { void download(e.data); return; }
+  if (e.data.kind === 'campsite') { void campsite(e.data); return; }
   latest[e.data.kind] = e.data.id;
   running[e.data.kind]?.abort(new DOMException('superseded', 'AbortError'));
   // The morning filter takes seconds: it runs beside the queue and yields between spots.
@@ -67,6 +70,16 @@ async function download(req: Extract<WorkerRequest, { kind: 'download' }>): Prom
   } catch (err) {
     // Leave nothing half-stored behind: a failed download is removed, not kept as "Incomplete".
     await deleteArea(req.areaId).catch((e) => console.warn('Could not remove the failed download', e));
+    ctx.postMessage({ kind, id, type: 'error', message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
+  }
+}
+
+async function campsite(req: Extract<WorkerRequest, { kind: 'campsite' }>): Promise<void> {
+  const { id, kind } = req;
+  try {
+    const area = await addCampsiteDataTo(req.areaId, (p) => ctx.postMessage({ kind, id, type: 'progress', message: p.message }));
+    ctx.postMessage({ kind, id, type: 'done', area });
+  } catch (err) {
     ctx.postMessage({ kind, id, type: 'error', message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
   }
 }
@@ -96,9 +109,10 @@ async function morning(req: Extract<WorkerRequest, { kind: 'morning' }>): Promis
   const { id, kind } = req;
   const say = (message: string) => { if (latest.morning === id) ctx.postMessage({ kind, id, type: 'progress', message }); };
   try {
-    const stored = await areaAt(req.lat, req.lon).catch(() => undefined);
+    // Areas can overlap: take one that holds every spot, not just the middle of the search.
+    const stored = (await listAreas().catch(() => [])).find((a) => a.status === 'ready' && req.spots.every((s) => inside(a.bounds, s)));
     let tiers;
-    if (stored && req.spots.every((s) => inside(stored.bounds, s))) tiers = (await areaTiers(stored, req.lat)).tiers;
+    if (stored) tiers = (await areaTiers(stored, req.lat)).tiers;
     else if (searchRings && req.spots.every((s) => inside(searchRings!.bounds, s))) tiers = searchRings.tiers;
     else if (!req.mayDownload) { ctx.postMessage({ kind, id, type: 'done', checked: null }); return; }
     else {

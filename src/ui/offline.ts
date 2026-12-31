@@ -1,6 +1,7 @@
 /**
  * Offline areas panel: download an area around the pin or the map's middle, list stored areas
- * (outlined on the map), delete them, and show whether the device is online.
+ * (outlined on the map), add campsite data to older ones, delete them, and show whether the
+ * device is online.
  */
 import type { Map as MlMap, GeoJSONSource } from 'maplibre-gl';
 import type { EngineClient } from '../engine/client.ts';
@@ -13,7 +14,7 @@ interface Deps {
   map: MlMap;
   client: EngineClient;
   getTarget: () => { lat: number; lon: number } | null;
-  words: () => { button: string; nowhere: string; note: string };
+  words: () => { button: string; nowhere: string };
   goTo: (lat: number, lon: number) => void;
   onAreasChanged: () => void;
 }
@@ -29,6 +30,7 @@ export function setupOffline(d: Deps): void {
     el.textContent = navigator.onLine ? 'Online' : 'Offline';
     el.classList.toggle('off', !navigator.onLine);
     updateButton();
+    void refreshAreas(); // "Add campsite data" needs a connection
   };
   window.addEventListener('online', net);
   window.addEventListener('offline', net);
@@ -67,7 +69,7 @@ export function updateButton() {
       ? `Offline areas don't work in this browser (it lacks ${missing.join(', ')}). Everything else works while online; a current Chrome, Safari or Firefox supports them.`
       : !navigator.onLine ? 'Downloading needs a network connection.'
       : !p ? words.nowhere
-      : `About ${estimateMB(p.lat, AREA_HALF_KM)} MB for ${side(AREA_HALF_KM)}: elevation for it and the land up to 60 mi around it, plus the topo map. ${words.note}`;
+      : `About ${estimateMB(p.lat, AREA_HALF_KM)} MB for ${side(AREA_HALF_KM)}: elevation for it and the land up to 60 mi around it, the topo map, and roads and land for campsite search.`;
   }
 }
 
@@ -95,6 +97,7 @@ async function download() {
     });
     const tip = installTip();
     result.textContent = `"${area.name}" is ready offline (${mb(area.bytes)}).` +
+      (area.campsiteError ? ` Campsite data could not be fetched (${area.campsiteError}) Sun times work; use "Add campsite data" in the list to try again.` : '') +
       (area.missingTiles ? ` ${area.missingTiles} map tiles could not be fetched.` : '') +
       (tip ? ` ${tip} ` : persisted ? '' : ' The browser did not promise to keep it; open the app now and then.');
     if (tip) {
@@ -116,6 +119,30 @@ async function download() {
   }
 }
 
+/** For an area downloaded without campsite data, or before it was part of a download. */
+async function addCampsite(area: AreaMeta) {
+  if (downloading) return;
+  downloading = true;
+  updateButton();
+  const note = $('area-note');
+  const result = $('area-result');
+  note.textContent = 'Starting…';
+  result.textContent = '';
+  try {
+    void refreshAreas();
+    const saved = await deps.client.addCampsiteData(area.id, (m) => { note.textContent = m; });
+    result.textContent = `"${saved.name}" now has campsite data (${mb(saved.campsite!.bytes)}).`;
+    deps.onAreasChanged();
+  } catch (e) {
+    result.textContent = `Could not add campsite data: ${e instanceof Error ? e.message : e}`;
+    console.error('Adding campsite data failed', e);
+  } finally {
+    downloading = false;
+    await refreshAreas();
+    updateButton();
+  }
+}
+
 export async function refreshAreas(): Promise<void> {
   let areas: AreaMeta[] = [];
   try { areas = await listAreas(); } catch (e) { console.warn('Offline storage unavailable', e); }
@@ -131,11 +158,18 @@ export async function refreshAreas(): Promise<void> {
         <span class="badge ${ready ? 'ready' : 'partial'}">${ready ? 'Ready offline' : incomplete ? 'Incomplete' : 'Downloading'}</span>
       </div>
       <div class="area-meta">${side(a.halfKm)} · ${mb(a.bytes)} · ${new Date(a.created).toLocaleDateString()}</div>
+      <div class="area-meta">${a.campsite ? `Sun times and campsite search (roads from ${new Date(a.campsite.fetched).toLocaleDateString()})` : 'Sun times only: no campsite data'}</div>
       <div class="area-actions">
+        ${ready && !a.campsite ? '<button type="button" class="linkish" data-act="campsite">Add campsite data</button>' : ''}
         <button type="button" class="linkish" data-act="go">Show</button>
         <button type="button" class="linkish" data-act="del">Delete</button>
       </div>`;
     li.querySelector('b')!.textContent = a.name;
+    const add = li.querySelector<HTMLButtonElement>('[data-act=campsite]');
+    if (add) {
+      add.disabled = downloading || !navigator.onLine;
+      add.onclick = () => void addCampsite(a);
+    }
     li.querySelector<HTMLButtonElement>('[data-act=go]')!.onclick = () => deps.goTo(a.lat, a.lon);
     const del = li.querySelector<HTMLButtonElement>('[data-act=del]')!;
     // The running download would write the area back; it removes itself if it fails.

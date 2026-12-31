@@ -403,7 +403,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
   return {
     peekHeight: () => $('peek-end').offsetTop + 4,
     mapAboveSheet: false,
-    words: { button: 'Download area around the pin', nowhere: 'Pick a spot on the map first.', note: '' },
+    words: { button: 'Download area around the pin', nowhere: 'Pick a spot on the map first.' },
     // The pin, overlay and legend stay on the map in both modes; only the panel is Sun mode's own.
     enter() {
       active = true;

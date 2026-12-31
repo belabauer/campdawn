@@ -14,7 +14,7 @@ import { analyseTerrain, terrainAt } from './terrain.ts';
 import { waterTest } from './water.ts';
 
 /** Elevation beyond the area: the 2 km neighbourhood needs it. */
-const DEM_MARGIN_M = 2500;
+export const DEM_MARGIN_M = 2500;
 /** 1/3″ elevation at half resolution: about 20 m cells. */
 const DEM_OVERVIEW = 1;
 const MAX_AGE_MS = 30 * 24 * 3600 * 1000;
@@ -29,6 +29,9 @@ export interface Prepared {
   timings: Record<string, number>;
   cached: string[];
 }
+
+/** What a search is measured from, whether just downloaded or read from a stored area. */
+export interface AreaData { roads: OsmWay[]; land: LandFeature[]; dem: ElevationGrid }
 
 export async function prepare(
   area: BBox,
@@ -72,12 +75,22 @@ export async function prepare(
   ]);
 
   onProgress('Measuring candidates…');
-  let t0 = performance.now();
+  const grid = new ElevationGrid(dem.west, dem.north, dem.dLon, dem.dLat, dem.width, dem.height, dem.data);
+  const measured = measure(area, { roads, land, dem: grid });
+  Object.assign(timings, measured.timings);
+  timings.total = performance.now() - start;
+  return { ...measured, timings, cached };
+}
+
+/** Find and measure every candidate in the area. Needs no network. */
+export function measure(area: BBox, { roads, land, dem: grid }: AreaData): Prepared {
+  const timings: Record<string, number> = {};
+  const start = performance.now();
+  let t0 = start;
   const stage = (name: string) => {
     timings[name] = performance.now() - t0;
     t0 = performance.now();
   };
-  const grid = new ElevationGrid(dem.west, dem.north, dem.dLon, dem.dLat, dem.width, dem.height, dem.data);
   const proj = projectionFor(area);
   const net = buildNetwork(roads, proj);
   const inWater = waterTest(roads, proj);
@@ -116,5 +129,5 @@ export async function prepare(
   });
   stage('terrain');
   timings.total = performance.now() - start;
-  return { area, spots, roads, land, surfaces: new Map(net.ways.map((w) => [w.id, w.surface])), timings, cached };
+  return { area, spots, roads, land, surfaces: new Map(net.ways.map((w) => [w.id, w.surface])), timings, cached: [] };
 }

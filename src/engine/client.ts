@@ -6,6 +6,7 @@ import { Horizon } from './horizon.ts';
 import type { WorkerRequest, WorkerResponse } from './worker.ts';
 import type { TierInfo } from './dem-loader.ts';
 import type { Checked, MorningRule } from './morning.ts';
+import type { Downloaded } from './area.ts';
 import type { SunOverlay } from './overlay.ts';
 import type { AreaMeta } from './store.ts';
 
@@ -103,11 +104,16 @@ export class EngineClient {
     return this.send({ kind: 'morning', ...area, spots, mayDownload, ...rule }, onProgress);
   }
 
+  /** Fetch and store roads and land for campsite search, for an area already on the device. */
+  addCampsiteData(areaId: string, onProgress?: (m: string) => void): Promise<AreaMeta> {
+    return this.send({ kind: 'campsite', areaId }, onProgress);
+  }
+
   /** Download and store an offline area of ±halfKm around a point. One download at a time. */
   download(
     lat: number, lon: number, halfKm: number, name: string,
     onProgress?: (m: string, fraction?: number) => void,
-  ): Promise<AreaMeta> {
+  ): Promise<Downloaded> {
     const areaId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     return this.send({ kind: 'download', lat, lon, halfKm, name, areaId }, onProgress);
   }

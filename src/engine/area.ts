@@ -1,15 +1,17 @@
 /**
- * Offline areas: download a square around a point (three elevation rings plus
- * topo tiles), pack it into on-device storage, and read it back as engine tiers.
+ * Offline areas: download a square around a point (three elevation rings, topo
+ * tiles, and the roads and land status campsite search needs), pack it into
+ * on-device storage, and read it back.
  *
  * Elevation is packed as int16 quarter-metres (range ±8191 m), delta-coded
  * along each row, then gzip-compressed: about 2–3× smaller than raw int16.
  */
 import sources from '../../config/sources.json' with { type: 'json' };
+import { fetchLand, fetchRoads } from './camps/fetch.ts';
 import { ElevationGrid, type DemTier } from './dem.ts';
 import { loadTier, NoElevationError, type LoadProgress, type TierConfig, type TierInfo } from './dem-loader.ts';
 import { DEG, M_PER_DEG_LAT } from './geo.ts';
-import { getGrid, hasTile, putArea, putGrid, putTile, type AreaBounds, type AreaMeta, type StoredGrid } from './store.ts';
+import { getGrid, hasTile, listAreas, putArea, putGrid, putLayers, putTile, type AreaBounds, type AreaMeta, type StoredGrid } from './store.ts';
 
 // ---------- Packing ----------
 const NODATA = -32768;
@@ -44,6 +46,15 @@ async function gzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
 }
 async function gunzip(buf: ArrayBuffer): Promise<ArrayBuffer> {
   return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
+/** Stored JSON (roads and land) is gzipped too: about a fifth of its size. */
+export function packJson(value: unknown): Promise<ArrayBuffer> {
+  return gzip(new TextEncoder().encode(JSON.stringify(value)).buffer as ArrayBuffer);
+}
+
+export async function unpackJson<T>(packed: ArrayBuffer): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await gunzip(packed))) as T;
 }
 
 // ---------- Tiles ----------
@@ -83,7 +94,8 @@ export const AREA_HALF_KM = 10;
 
 export function estimateMB(lat: number, halfKm: number): number {
   const tiles = tilesFor(boundsAround(lat, 0, halfKm)).length;
-  return Math.round(tiles * 0.02 + halfKm * halfKm * 0.03 + 5);
+  // The last 2 MB: roads and land for campsite search (1.6–2.0 MB stored near Flagstaff).
+  return Math.round(tiles * 0.02 + halfKm * halfKm * 0.03 + 5 + 2);
 }
 
 // ---------- Area rings ----------
@@ -119,14 +131,17 @@ export async function loadAreaRings(
   };
 }
 
-export interface DownloadProgress { phase: 'elevation' | 'map'; message: string; fraction: number }
+export interface DownloadProgress { phase: 'elevation' | 'map' | 'campsite'; message: string; fraction: number }
+
+/** An area whose campsite data could not be had says why; it is still complete for sun times. */
+export type Downloaded = AreaMeta & { campsiteError?: string };
 
 /** Download and store an area. Resolves with the finished area record. */
 export async function downloadArea(
   req: { id: string; name: string; lat: number; lon: number; halfKm: number },
   onProgress: (p: DownloadProgress) => void,
   signal?: { cancelled: boolean },
-): Promise<AreaMeta> {
+): Promise<Downloaded> {
   const meta: AreaMeta = {
     id: req.id, name: req.name, lat: req.lat, lon: req.lon, halfKm: req.halfKm,
     bounds: boundsAround(req.lat, req.lon, req.halfKm), created: Date.now(),
@@ -138,7 +153,7 @@ export async function downloadArea(
   for (let k = 0; k < cfgs.length; k++) {
     const cfg = cfgs[k];
     const { grid, info } = await loadTier(cfg, req.lat, req.lon, (p: LoadProgress) =>
-      onProgress({ phase: 'elevation', message: `Elevation (${cfg.name}): ${p.tilesDone}/${p.tilesTotal} source tiles`, fraction: (k + p.tilesDone / p.tilesTotal) / cfgs.length * 0.5 }));
+      onProgress({ phase: 'elevation', message: `Elevation (${cfg.name}): ${p.tilesDone}/${p.tilesTotal} source tiles`, fraction: (k + p.tilesDone / p.tilesTotal) / cfgs.length * 0.45 }));
     if (cfg.name === 'near' && info.missingTiles.length === info.tiles.length) {
       throw new Error('No USGS elevation for this area (outside coverage, or the network is down).');
     }
@@ -173,18 +188,55 @@ export async function downloadArea(
       }
       doneCount++;
       if (doneCount % 10 === 0 || doneCount === list.length) {
-        onProgress({ phase: 'map', message: `Map tiles: ${doneCount}/${list.length}`, fraction: 0.5 + 0.5 * doneCount / list.length });
+        onProgress({ phase: 'map', message: `Map tiles: ${doneCount}/${list.length}`, fraction: 0.45 + 0.45 * doneCount / list.length });
       }
     }
   };
   await Promise.all(Array.from({ length: 4 }, worker));
 
+  // Elevation and map are all sun times need: the area is ready even if what follows fails.
   meta.status = 'ready';
   await putArea(meta);
-  return meta;
+  try {
+    return await addCampsiteData(meta, onProgress);
+  } catch (e) {
+    console.warn('Campsite data could not be stored', e);
+    return { ...meta, campsiteError: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/**
+ * Fetch and store what campsite search needs beyond the elevation: roads and water
+ * (OpenStreetMap) and land status (BLM), for the area with the search's usual margins.
+ */
+export async function addCampsiteData(area: AreaMeta, onProgress: (p: DownloadProgress) => void): Promise<AreaMeta> {
+  const say = (message: string, fraction: number) => onProgress({ phase: 'campsite', message, fraction });
+  say('Roads and land for campsite search…', 0.9);
+  const [roads, land] = await Promise.all([
+    fetchRoads(area.bounds, undefined, (message) => say(message, 0.9)),
+    fetchLand(area.bounds),
+  ]);
+  say('Saving roads and land…', 0.98);
+  const saved = await putLayers(area.id, { roads: await packJson(roads), land: await packJson(land) }, Date.now());
+  if (!saved) throw new Error('The area was deleted.');
+  return saved;
+}
+
+/** The same, for an area already on the device. */
+export async function addCampsiteDataTo(areaId: string, onProgress: (p: DownloadProgress) => void): Promise<AreaMeta> {
+  const area = (await listAreas()).find((a) => a.id === areaId);
+  if (!area) throw new Error('That area is no longer on this device.');
+  return addCampsiteData(area, onProgress);
 }
 
 // ---------- Reading an area back ----------
+/** One stored elevation ring of an area. */
+export async function readRing(area: AreaMeta, name: (typeof TIER_NAMES)[number]): Promise<ElevationGrid> {
+  const g = await getGrid(area.id, name);
+  if (!g) throw new Error(`Offline area "${area.name}" is missing its ${name} elevation; download it again.`);
+  return new ElevationGrid(g.west, g.north, g.dLon, g.dLat, g.width, g.height, await unpackElevation(g.packed, g.width));
+}
+
 let loaded: { id: string; tiers: DemTier[]; info: TierInfo[] } | null = null;
 
 /** Engine tiers from a stored area (kept in memory for the most recent area). */
@@ -195,13 +247,11 @@ export async function areaTiers(area: AreaMeta, lat: number): Promise<{ tiers: D
   const info: TierInfo[] = [];
   for (const name of TIER_NAMES) {
     const t0 = performance.now();
-    const g = await getGrid(area.id, name);
-    if (!g) throw new Error(`Offline area "${area.name}" is missing its ${name} elevation; download it again.`);
-    const grid = new ElevationGrid(g.west, g.north, g.dLon, g.dLat, g.width, g.height, await unpackElevation(g.packed, g.width));
+    const grid = await readRing(area, name);
     const cfg = base.find((x) => x.name === name)!;
     tiers.push({ grid, radiusM: cfg.radiusKm * 1000 });
     info.push({
-      name, source: cfg.source, cellM: grid.cellSizeM(lat), radiusKm: cfg.radiusKm, width: g.width, height: g.height,
+      name, source: cfg.source, cellM: grid.cellSizeM(lat), radiusKm: cfg.radiusKm, width: grid.width, height: grid.height,
       tiles: [], missingTiles: [], fromCache: false, ms: performance.now() - t0,
     });
   }
