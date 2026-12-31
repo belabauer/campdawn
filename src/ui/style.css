@@ -76,6 +76,8 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   .camps-legend { z-index: 3; }
   /* What the map has above the credits, less the install banner. */
   body .camps-legend .legend-body { max-height: calc(55dvh - 190px); }
+  /* Leave room beside the sun colour bar for the legend button. */
+  body.has-search .legend-bar { width: min(320px, calc(100vw - 140px)); }
   .time-card { padding: 8px 10px; }
   .time-card .big { font-size: 34px; }
 }
@@ -141,6 +143,7 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .foot a { color: inherit; }
 
 .pin { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
+.pin.ring { width: 36px; height: 36px; background: transparent; border: 4px solid var(--accent); box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0,0,0,0.4); pointer-events: none; }
 
 /* Map controls */
 .overlay-chip { display: flex; align-items: center; gap: 4px; background: var(--panel); color: var(--text); border-radius: 999px; box-shadow: 0 1px 5px rgba(0,0,0,0.25); padding: 0 4px 0 10px; }
@@ -176,11 +179,19 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .ov-band-note { font-size: 12px; color: var(--muted); }
 .linkish { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 
-/* Camps mode. The wrong mode's map controls stay out of the way. */
-body.mode-sun :is(.camps-legend, .camps-basemap, .maplibregl-ctrl-compass) { display: none; }
-body.mode-camps :is(.overlay-chip, .legend-bar) { display: none; }
-/* The Camps map credits can wrap to two lines: keep the scale bar above them. */
-body.mode-camps .maplibregl-ctrl-bottom-left { bottom: 40px; }
+/* Camps mode. The map and its controls are the same in both modes. */
+/* Nothing for the legend to explain until there has been a search. */
+body.mode-sun:not(.has-search) .camps-legend { display: none; }
+/* The sun overlay chip and the basemap switch sit side by side. */
+.maplibregl-ctrl-top-left .maplibregl-ctrl { clear: none; }
+/* The map credits can wrap to two lines after a search: keep the scale bar above them. */
+body:is(.mode-camps, .has-search) .maplibregl-ctrl-bottom-left { bottom: 40px; }
+.camps-sun { margin: 6px 0; }
+.camps-sun:empty { display: none; }
+.camps-times { font-size: 14px; }
+.camps-ask { display: block; width: 100%; font-size: 13px; padding: 5px 10px; }
+body.mode-sun .camps-more { display: none; }
+.camps-suntimes { display: block; font-size: 12px; font-weight: 600; color: var(--accent); }
 .camps-note { margin: 0; font-size: 12px; color: var(--muted); }
 .camps-filters { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
 .camps-filters fieldset { border: 0; padding: 0; margin: 0; }

@@ -9,12 +9,12 @@ const empty: FeatureCollection = { type: 'FeatureCollection', features: [] };
 const OVERLAYS = ['camps-land', 'camps-roads', 'camps-area', 'camps-matches'];
 
 export class CampsLayers {
-  private visible = false;
+  private searched = false;
   private base: 'topo' | 'imagery' = 'topo';
   private dots = true;
   private map: MlMap;
 
-  /** Call before the map's style has loaded: the layers go in as soon as it has, hidden until shown. */
+  /** Call before the map's style has loaded: the layers go in as soon as it has, hidden until the first search. */
   constructor(map: MlMap, onReady: () => void) {
     this.map = map;
     this.addSwitch();
@@ -50,13 +50,18 @@ export class CampsLayers {
     const map = this.map;
     if (!map.getLayer('camps-imagery')) return;
     const set = (id: string, on: boolean) => map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
-    const aerial = this.visible && this.base === 'imagery';
+    const aerial = this.base === 'imagery';
     set('topo', !aerial);
     set('camps-imagery', aerial);
-    for (const id of OVERLAYS) set(id, this.visible && (id !== 'camps-matches' || this.dots));
+    for (const id of OVERLAYS) set(id, this.searched && (id !== 'camps-matches' || this.dots));
   }
 
-  show(on: boolean): void { this.visible = on; this.apply(); }
+  /** From the first search on, its layers, credits and legend belong to the map in both modes. */
+  showResults(): void {
+    this.searched = true;
+    document.body.classList.add('has-search');
+    this.apply();
+  }
   showDots(on: boolean): void { this.dots = on; this.apply(); }
 
   /** Does nothing until the style has loaded; there is nothing to draw or clear before that. */

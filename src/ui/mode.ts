@@ -1,5 +1,4 @@
-/** What the shell (map, location, offline areas, sheet) asks of a mode. */
-import type { LngLat } from 'maplibre-gl';
+/** What the shell (location, offline areas, sheet) asks of a mode. The map is shared: what a mode draws stays on it. */
 
 export type ModeId = 'sun' | 'camps';
 
@@ -12,13 +11,9 @@ export interface AppMode {
   readonly mapAboveSheet: boolean;
   /** The offline panel's download button, what it says with nowhere to download, and a line under it. */
   readonly words: { button: string; nowhere: string; note: string };
-  /** The mode was switched to: draw its map layers and controls. */
+  /** The mode's panel was switched to. */
   enter(): void;
   leave(): void;
-  /** The pointer moved over the map. */
-  hover(at: LngLat): void;
-  /** A tap or click on the map. */
-  click(at: LngLat): void;
   /** "Use my location" succeeded; the map is already on its way there. */
   located(fix: Fix): void;
   /** Where "Download area" centres, or null when there is nowhere yet. */

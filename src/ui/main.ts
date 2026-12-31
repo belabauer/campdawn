@@ -53,12 +53,18 @@ const map = new MlMap({
   zoom: view.zoom,
   attributionControl: { compact: true },
 });
-// The compass is only shown in Camps mode (style.css).
 map.addControl(new NavigationControl(), 'top-right');
 map.addControl(new ScaleControl({ unit: 'imperial' }), 'bottom-left');
 
 const sun = createSunMode(map, client);
-const camps = createCampsMode(map);
+const camps = createCampsMode(map, {
+  known: sun.knownAt,
+  compute: sun.sunAt,
+  open: (lat, lon) => {
+    setMode('sun');
+    sun.pinSpot(lat, lon);
+  },
+});
 const modes: Record<ModeId, AppMode> = { sun, camps };
 let current = initial;
 const active = (): AppMode => modes[current];
@@ -83,9 +89,13 @@ function setMode(id: ModeId) {
   showMode(id);
   writePref('mode', id);
   $('panel').scrollTop = 0;
+  const before = map.getContainer().clientHeight;
   active().enter();
   refreshSheet();
   updateButton();
+  // On a phone the two sheets end the map at different heights: keep what is drawn where it was.
+  const grew = map.getContainer().clientHeight - before;
+  if (grew) map.panBy([0, grew / 2], { duration: 0 });
 }
 
 for (const b of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
@@ -117,8 +127,13 @@ addButtons(map, {
 });
 setupHelp();
 
-map.on('mousemove', (e) => active().hover(e.lngLat));
-map.on('click', (e) => active().click(e.lngLat));
+map.on('mousemove', (e) => sun.hover(e.lngLat));
+map.on('click', (e) => {
+  // A tap on a campsite opens it, and a tap elsewhere while one is open only closes it.
+  if ((e.originalEvent.target as Element).closest?.('.camps-rank') || camps.popupOpen()) return;
+  if (current === 'sun') sun.click(e.lngLat);
+  else sun.tapValue(e.lngLat);
+});
 
 function locateMe() {
   if (!('geolocation' in navigator)) return showError(locationErrorMessage(null));
@@ -177,7 +192,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') active().resume();
+  if (document.visibilityState === 'visible') { sun.resume(); camps.resume(); }
 });
 
 (window as { campdawnReady?: boolean }).campdawnReady = true; // past the start-up check in index.html

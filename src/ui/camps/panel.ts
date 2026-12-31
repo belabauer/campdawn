@@ -11,6 +11,7 @@ import { boxSizeM, limitBox, M_PER_MILE, type BBox } from '../../engine/geo.ts';
 import { $ } from '../dom.ts';
 import { campsHash } from '../link.ts';
 import type { AppMode } from '../mode.ts';
+import type { SpotSun } from '../sun/panel.ts';
 import { narrowScreen, setSheet, sheetState } from '../sheet.ts';
 import { FEET_PER_M } from '../units.ts';
 import { CampsLayers } from './layers.ts';
@@ -52,16 +53,67 @@ function details(s: Ranked): HTMLElement[] {
   ];
 }
 
-function popup(s: Ranked, rank: number): Popup {
+/** What Camps mode asks of the sun engine about a spot. */
+export interface SpotSunSource {
+  /** Times already worked out, without loading anything. */
+  known(lat: number, lon: number): SpotSun | null;
+  /** Work them out, moving the sun pin there; see Sun mode's sunAt. */
+  compute(lat: number, lon: number, onProgress: (message: string) => void): Promise<SpotSun | string | null>;
+  /** Show the spot in Sun mode: horizon chart and date. */
+  open(lat: number, lon: number): void;
+}
+
+function button(text: string, className: string, onClick: () => void): HTMLElement {
+  const b = el('button', className, text) as HTMLButtonElement;
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+/**
+ * A spot's popup. Sunrise and sunset are on a button in Camps mode, as they can mean
+ * several MB of elevation; in Sun mode opening a spot moves the pin there, as a tap would.
+ */
+function popup(s: Ranked, rank: number, sun: SpotSunSource, campsActive: () => boolean, learned: () => void): Popup {
   const link = el('a', '', 'Open in Google Maps') as HTMLAnchorElement;
   link.href = `https://www.google.com/maps/search/?api=1&query=${s.lat.toFixed(5)},${s.lon.toFixed(5)}`;
   link.target = '_blank';
   link.rel = 'noopener';
-  return new Popup({ offset: 14, maxWidth: '280px', className: 'camps-popup' })
-    .setDOMContent(el('div', '', el('strong', '', `Spot ${rank}`), ...details(s), link));
+  const box = el('div', 'camps-sun');
+  const p = new Popup({ offset: 14, maxWidth: '280px', className: 'camps-popup' })
+    .setDOMContent(el('div', '', el('strong', '', `Spot ${rank}`), ...details(s), box, link));
+
+  /** Redraw the sun part, and let the popup find room for its new height. */
+  const put = (...nodes: HTMLElement[]) => {
+    box.replaceChildren(...nodes);
+    if (p.isOpen()) p.setLngLat(p.getLngLat());
+  };
+  const show = (t: SpotSun) => put(
+    el('strong', 'camps-times', t.times),
+    el('span', 'camps-sub', `${t.day[0].toUpperCase()}${t.day.slice(1)}, behind the terrain`),
+    el('span', 'camps-sub', t.note),
+    button('Open in Sun mode', 'linkish camps-more', () => { p.remove(); sun.open(s.lat, s.lon); }),
+  );
+  const ask = () => button('Sunrise and sunset', 'btn camps-ask', () => void work());
+  const work = async () => {
+    const line = el('span', 'camps-sub', 'Working out the sun…');
+    put(line);
+    const r = await sun.compute(s.lat, s.lon, (m) => { line.textContent = m; });
+    if (r === null) return put(ask());
+    if (typeof r === 'string') return put(el('span', 'camps-warn', r), ask());
+    show(r);
+    learned();
+  };
+  p.on('open', () => {
+    const known = sun.known(s.lat, s.lon);
+    if (!campsActive()) void work();
+    else if (known) show(known);
+    else put(ask());
+  });
+  return p;
 }
 
-export function createCampsMode(map: MlMap): AppMode {
+export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { popupOpen(): boolean } {
   const form = $<HTMLFormElement>('camps-filters');
   const go = $<HTMLButtonElement>('camps-go');
   const status = $('camps-status');
@@ -75,6 +127,16 @@ export function createCampsMode(map: MlMap): AppMode {
   let ready: BBox | null = null;
   let readyNote = '';
   let markers: Marker[] = [];
+  /** The listed spots and the line in each row for its sun times. */
+  let sunLines: { spot: Ranked; line: HTMLElement }[] = [];
+
+  /** Show in the list whatever times are known, for the date Sun mode is on. */
+  function fillSunLines() {
+    for (const { spot, line } of sunLines) {
+      const t = sun.known(spot.lat, spot.lon);
+      line.textContent = t ? `${t.times} (${t.day})` : '';
+    }
+  }
   let mapLoaded = false;
 
   const enable = () => { go.disabled = !mapLoaded || loading; };
@@ -171,6 +233,7 @@ export function createCampsMode(map: MlMap): AppMode {
     const clipped = boxSizeM(view).width > MAX_SEARCH_M * 1.05 || boxSizeM(view).height > MAX_SEARCH_M * 1.05;
     readyNote = `Area ${(width / M_PER_MILE).toFixed(0)} × ${(height / M_PER_MILE).toFixed(0)} mi${clipped ? ' (the middle of the view)' : ''}`;
     const { west, south, east, north } = area;
+    layers.showResults();
     layers.set('area', { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: [[west, south], [east, south], [east, north], [west, north], [west, south]] } });
     ready = null;
     showResults(null);
@@ -183,6 +246,7 @@ export function createCampsMode(map: MlMap): AppMode {
   function showResults(result: SearchResult | null, ms = 0) {
     for (const m of markers) m.remove();
     markers = [];
+    sunLines = [];
     list.replaceChildren();
     layers.set('matches', {
       type: 'FeatureCollection',
@@ -201,11 +265,12 @@ export function createCampsMode(map: MlMap): AppMode {
       const dot = el('button', 'camps-rank', String(i + 1)) as HTMLButtonElement;
       dot.type = 'button';
       dot.setAttribute('aria-label', `Spot ${i + 1}`);
-      const marker = new Marker({ element: dot }).setLngLat([s.lon, s.lat]).setPopup(popup(s, i + 1));
-      if (active) marker.addTo(map);
+      const marker = new Marker({ element: dot }).setLngLat([s.lon, s.lat]).setPopup(popup(s, i + 1, sun, () => active, fillSunLines)).addTo(map);
       markers.push(marker);
 
-      const row = el('button', '', el('span', 'camps-rank', String(i + 1)), el('span', '', ...details(s))) as HTMLButtonElement;
+      const line = el('span', 'camps-suntimes');
+      sunLines.push({ spot: s, line });
+      const row = el('button', '', el('span', 'camps-rank', String(i + 1)), el('span', '', ...details(s), line)) as HTMLButtonElement;
       row.type = 'button';
       row.addEventListener('mouseenter', () => dot.classList.add('active'));
       row.addEventListener('mouseleave', () => dot.classList.remove('active'));
@@ -213,12 +278,13 @@ export function createCampsMode(map: MlMap): AppMode {
         if (narrowScreen() && sheetState() === 'full') setSheet('half');
         for (const other of markers) if (other.getPopup()?.isOpen()) other.togglePopup();
         // A phone's map is short: put the spot below the middle so the popup above it fits.
-        const down = narrowScreen() ? Math.round(map.getContainer().clientHeight * 0.22) : 0;
+        const down = narrowScreen() ? Math.round(map.getContainer().clientHeight * 0.3) : 0;
         map.flyTo({ center: [s.lon, s.lat], zoom: 15.5, offset: [0, down] });
         marker.togglePopup();
       });
       list.append(el('li', '', row));
     });
+    fillSunLines();
   }
 
   go.addEventListener('click', searchView);
@@ -248,10 +314,11 @@ export function createCampsMode(map: MlMap): AppMode {
     },
     mapAboveSheet: true,
     words: { button: 'Download area around the middle of the map', nowhere: '', note: 'Campsite search still needs a connection.' },
+    popupOpen: () => markers.some((m) => m.getPopup()?.isOpen()),
+    // The results stay on the map in both modes; only the panel is Camps mode's own.
     enter() {
       active = true;
-      layers.show(true);
-      for (const m of markers) m.addTo(map);
+      fillSunLines();
       remember();
       // The first time, open the sheet far enough to show the filters.
       if (!entered && narrowScreen() && sheetState() === 'peek') setSheet('half');
@@ -259,11 +326,7 @@ export function createCampsMode(map: MlMap): AppMode {
     },
     leave() {
       active = false;
-      layers.show(false);
-      for (const m of markers) { if (m.getPopup()?.isOpen()) m.togglePopup(); m.remove(); }
     },
-    hover() {},
-    click() {},
     located() {},
     downloadTarget: () => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; },
     goTo() {},

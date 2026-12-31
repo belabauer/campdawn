@@ -29,7 +29,17 @@ const bandSteps = new Map<string, number>();
 /** Band width the user picked with the slider (minutes), or null for auto. Kept across pins and dates. */
 let bandManual: number | null = null;
 
-interface Point { lat: number; lon: number; source: 'map' | 'gps' | 'link' | 'typed' | 'example'; accuracy?: number }
+interface Point { lat: number; lon: number; source: 'map' | 'gps' | 'link' | 'typed' | 'example' | 'spot'; accuracy?: number }
+
+/** Sun times for a campsite spot, ready to show. */
+export interface SpotSun {
+  /** "today", "tomorrow" or the date picked in Sun mode. */
+  day: string;
+  /** "Sunrise 10:39 · sunset 16:01" behind the terrain, or why there is none. */
+  times: string;
+  /** The flat-horizon times beside it, or why only those are known. */
+  note: string;
+}
 
 /** First visit: Yosemite Valley near Yosemite Lodge, where terrain delays winter sunrise by hours. */
 export const EXAMPLE = { lat: 37.7456, lon: -119.5936 };
@@ -61,6 +71,9 @@ export function createSunMode(map: MlMap, client: EngineClient) {
   let loading = false;
   /** The date "Today" meant when the panel was last drawn. */
   let shownToday = '';
+  /** Times already worked out, by spot and date, so a campsite list can show them. */
+  const spotTimes = new Map<string, SpotSun>();
+  let lastError = '';
 
   const firstVisit = !savedSunView();
   let active = false;
@@ -109,13 +122,14 @@ export function createSunMode(map: MlMap, client: EngineClient) {
   $('result').addEventListener('click', () => { if (peeking()) setSheet('half'); });
 
   // ---------- Flow ----------
-  async function setPoint(p: Point) {
+  async function setPoint(p: Point, onProgress?: (message: string) => void) {
     state.point = p;
     state.tz = timeZoneAt(p.lat, p.lon);
     state.result = null;
     state.flatOnly = false;
-    marker.setLngLat([p.lon, p.lat]);
-    if (active) marker.addTo(map);
+    // Around a campsite's number the pin is a ring, so both can be read.
+    markerEl.classList.toggle('ring', p.source === 'spot');
+    marker.setLngLat([p.lon, p.lat]).addTo(map);
     closeTapBubble();
     writeHash();
     try { localStorage.setItem('campdawn:last', JSON.stringify({ lat: p.lat, lon: p.lon })); } catch { /* storage unavailable */ }
@@ -124,7 +138,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       showProgress('Loading elevation…');
     }
     loading = true;
-    const horizonDone = client.horizon(p.lat, p.lon, EYE_HEIGHT, (m) => { if (active) showProgress(m); });
+    const horizonDone = client.horizon(p.lat, p.lon, EYE_HEIGHT, (m) => { if (active) showProgress(m); onProgress?.(m); });
     updateOverlay();
     try {
       state.result = await horizonDone;
@@ -141,13 +155,13 @@ export function createSunMode(map: MlMap, client: EngineClient) {
         render();
         return;
       }
-      if (active) showError(`Could not compute the horizon: ${err instanceof Error ? err.message : err}`);
+      lastError = `Could not compute the horizon: ${err instanceof Error ? err.message : err}`;
+      if (active) showError(lastError);
     }
   }
 
   /** Recompute or recolour the overlay for the current point, date and mode. */
   async function updateOverlay() {
-    if (!active) return;
     const p = state.point;
     const status = $('ov-status');
     ovMode.value = state.overlayMode;
@@ -172,7 +186,6 @@ export function createSunMode(map: MlMap, client: EngineClient) {
         // The pin or date may have changed while this ran (and a cached overlay been drawn).
         if (overlayKeyNow() !== key) return;
         state.overlay = { key, result };
-        if (!active) return; // drawn when Sun mode comes back
       } catch (err) {
         if (err instanceof Error && err.message === 'superseded') return;
         state.overlayKey = null;
@@ -262,6 +275,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       return { label, path: sunPath(a, b, p.lat, p.lon, 10, h.observerElevation) };
     });
     const crossMs = performance.now() - t0;
+    spotTimes.set(timesKey(p, date), describeTimes(terr, flat, date, today));
 
     const fmt = (t: number) => formatTime(t, state.tz, hour12);
     $('place').textContent = `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} · ground ${feet(h.groundElevation)} · ${dateLabel(date, today)}`;
@@ -278,7 +292,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     renderHorizonChart($('chart') as unknown as SVGSVGElement, { horizon: h, path, solstices, terrain: terr, tz: state.tz, hour12 }, $('readout'));
     renderHints(terr, p);
 
-    const src = p.source === 'gps' ? `GPS ±${feet(p.accuracy ?? 0)}` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : p.source === 'example' ? 'Example: Yosemite Valley' : 'Link';
+    const src = p.source === 'gps' ? `GPS ±${feet(p.accuracy ?? 0)}` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : p.source === 'spot' ? 'Campsite spot' : p.source === 'example' ? 'Example: Yosemite Valley' : 'Link';
     const tiers = r.tiers.map((t) => `${t.name} ${feet(t.cellM)}${t.fromCache ? ' (cached)' : ''}`).join(', ');
     const elev = r.area ? `offline area "${r.area}"` : 'USGS 3DEP online';
     $('status').textContent =
@@ -333,6 +347,21 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     sub.innerHTML = `Flat horizon ${fmt(f)} · <b>${what}</b>`;
   }
 
+  const timesKey = (at: { lat: number; lon: number }, date: LocalDate) => `${at.lat.toFixed(5)},${at.lon.toFixed(5)},${isoDate(date)}`;
+
+  function describeTimes(terr: DayResult, flat: DayResult, date: LocalDate, today: LocalDate): SpotSun {
+    const fmt = (t: number | null) => (t === null ? '—' : formatTime(t, state.tz, hour12));
+    const times = terr.state === 'none' ? 'No direct sun all day'
+      : terr.state === 'allDay' ? 'Direct sun all day'
+      : `Sunrise ${fmt(terr.sunrise)} · sunset ${fmt(terr.sunset)}${terr.windows.length > 1 ? ' (with gaps)' : ''}`;
+    return { day: dateLabel(date, today), times, note: `Flat horizon ${fmt(flat.sunrise)} · ${fmt(flat.sunset)}` };
+  }
+
+  /** What is already known about a spot on the date Sun mode shows. */
+  function knownAt(lat: number, lon: number): SpotSun | null {
+    return spotTimes.get(timesKey({ lat, lon }, state.date ?? todayIn(timeZoneAt(lat, lon)))) ?? null;
+  }
+
   function renderHints(terr: DayResult, p: Point) {
     const h = state.result!.horizon;
     const items: string[] = [];
@@ -368,25 +397,41 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     peekHeight: () => $('peek-end').offsetTop + 4,
     mapAboveSheet: false,
     words: { button: 'Download area around the pin', nowhere: 'Pick a spot on the map first.', note: '' },
+    // The pin, overlay and legend stay on the map in both modes; only the panel is Sun mode's own.
     enter() {
       active = true;
-      // No compass in this mode, so leave no rotation behind.
-      if (map.getBearing() !== 0) map.resetNorth();
       if (!state.point) {
         history.replaceState(null, '', location.pathname + location.search);
         return render();
       }
-      marker.addTo(map);
       if (loading) { showProgress('Loading elevation…'); writeHash(); updateOverlay(); }
       else render();
     },
     leave() {
       active = false;
-      marker.remove();
       closeTapBubble();
-      hideOnMap(map);
-      legendBar.show(null);
-      state.coloured = null;
+    },
+    /** Sun times at a campsite spot, moving the pin there. A string says what went wrong; null, that another spot replaced this one. */
+    async sunAt(lat: number, lon: number, onProgress: (message: string) => void): Promise<SpotSun | string | null> {
+      const spot: Point = { lat, lon, source: 'spot' };
+      await setPoint(spot, onProgress);
+      if (state.point !== spot) return null;
+      if (state.result) return knownAt(lat, lon);
+      if (!state.flatOnly) return lastError;
+      const date = currentDate();
+      const [s, e] = localDayRange(date, state.tz);
+      const flat = flatDay(s, e, lat, lon);
+      return { ...describeTimes(flat, flat, date, todayIn(state.tz)), note: 'Flat horizon only: terrain not known here' };
+    },
+    knownAt,
+    /** Put the pin on a campsite spot, unless it is there already. */
+    pinSpot(lat: number, lon: number) {
+      if (state.point?.lat !== lat || state.point.lon !== lon || (!state.result && !loading)) setPoint({ lat, lon, source: 'spot' });
+    },
+    /** A tap on the map outside Sun mode: the overlay's value there, if one is drawn. */
+    tapValue(at: LngLat) {
+      const d = state.overlayMode !== 'off' ? state.coloured?.describe(at.lat, at.lng) : null;
+      if (d) showTapBubble(map, at, d.charAt(0).toUpperCase() + d.slice(1), () => setPoint({ lat: at.lat, lon: at.lng, source: 'map' }));
     },
     // Mouse: the overlay value under the cursor.
     hover(at: LngLat) {

@@ -270,7 +270,7 @@ export function showOnMap(map: MlMap, ov: SunOverlay, canvas: HTMLCanvasElement,
   if (src) src.updateImage({ url, coordinates });
   else {
     map.addSource(SRC, { type: 'image', url, coordinates });
-    map.addLayer({ id: SRC, type: 'raster', source: SRC, paint: { 'raster-opacity': opacity, 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } });
+    map.addLayer({ id: SRC, type: 'raster', source: SRC, paint: { 'raster-opacity': opacity, 'raster-resampling': 'nearest', 'raster-fade-duration': 0 } }, map.getLayer('camps-land') ? 'camps-land' : undefined);
   }
   map.setLayoutProperty(SRC, 'visibility', 'visible');
 }
