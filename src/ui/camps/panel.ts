@@ -11,12 +11,16 @@ import { boxSizeM, limitBox, M_PER_MILE, type BBox } from '../../engine/geo.ts';
 import { $ } from '../dom.ts';
 import { campsHash } from '../link.ts';
 import type { AppMode } from '../mode.ts';
-import type { SpotSun } from '../sun/panel.ts';
+import type { MorningAnswer, SpotSun } from '../sun/panel.ts';
 import { narrowScreen, setSheet, sheetState } from '../sheet.ts';
 import { FEET_PER_M } from '../units.ts';
 import { CampsLayers } from './layers.ts';
 import { addLegend } from './legend.ts';
 
+/** How far down the ranked list the morning filter looks for its 20. */
+const MORNING_TRIES = 100;
+/** Rough size of an area's terrain download, to the nearest 5 MB. Near Flagstaff: 34–37 MB at ±6.6 km, 48–54 MB at ±10.2 km. */
+const terrainMB = (halfKm: number) => Math.round((10 + 4 * halfKm) / 5) * 5;
 /** Largest search: the same window as a downloaded area. */
 export const MAX_SEARCH_M = AREA_HALF_KM * 2000;
 /** Pavement further than this is beyond the downloaded roads. */
@@ -61,6 +65,13 @@ export interface SpotSunSource {
   compute(lat: number, lon: number, onProgress: (message: string) => void): Promise<SpotSun | string | null>;
   /** Show the spot in Sun mode: horizon chart and date. */
   open(lat: number, lon: number): void;
+  /** The date Sun mode is on, and changing it; the app has one date. */
+  dateAt(lat: number, lon: number): string;
+  setDate(iso: string, lat: number, lon: number): void;
+  morning(
+    area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
+    minutes: number, mayDownload: boolean, onProgress: (message: string) => void,
+  ): Promise<MorningAnswer>;
 }
 
 function button(text: string, className: string, onClick: () => void): HTMLElement {
@@ -130,6 +141,18 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
   /** The listed spots and the line in each row for its sun times. */
   let sunLines: { spot: Ranked; line: HTMLElement }[] = [];
 
+  const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
+  const morningOn = () => field('morning').checked;
+  /** Which run of the morning check is current, the area whose terrain may be downloaded, and the date last checked. */
+  let morningRun = 0, allowedArea = 0, checkedDate = '';
+  const centre = (b: BBox) => ({ lat: (b.south + b.north) / 2, lon: (b.west + b.east) / 2 });
+
+  /** The date box follows the app's one date. */
+  function showDate() {
+    const at = ready ? centre(ready) : { lat: map.getCenter().lat, lon: map.getCenter().lng };
+    field('morningDate').value = sun.dateAt(at.lat, at.lon);
+  }
+
   /** Show in the list whatever times are known, for the date Sun mode is on. */
   function fillSunLines() {
     for (const { spot, line } of sunLines) {
@@ -180,7 +203,7 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
   }
 
   function runSearch() {
-    if (ready) worker?.postMessage({ type: 'search', id: ++searchId, spec: readSpec(ready).spec } satisfies WorkerRequest);
+    if (ready) worker?.postMessage({ type: 'search', id: ++searchId, spec: readSpec(ready).spec, limit: morningOn() ? MORNING_TRIES : 20 } satisfies WorkerRequest);
   }
 
   /** The worker is only started by the first search. */
@@ -244,24 +267,64 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
   }
 
   function showResults(result: SearchResult | null, ms = 0) {
-    for (const m of markers) m.remove();
-    markers = [];
-    sunLines = [];
-    list.replaceChildren();
+    morningRun++; // an older check no longer applies
+    listSpots([]);
     layers.set('matches', {
       type: 'FeatureCollection',
       features: (result?.matches ?? []).map((coordinates) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates } })),
     });
     if (!result) return;
 
-    let text = `${readyNote}\n${result.matching.toLocaleString('en-US')} of ${result.considered.toLocaleString('en-US')} roadside points on the chosen land match (${Math.round(ms)} ms).${result.matching ? ` The list has the best ${result.spots.length}.` : ''}`;
+    let text = `${readyNote}\n${result.matching.toLocaleString('en-US')} of ${result.considered.toLocaleString('en-US')} roadside points on the chosen land match (${Math.round(ms)} ms).`;
     if (!result.matching && ready) {
       const worst = [...result.failures].sort((a, b) => b.count - a.count)[0];
       text += worst?.count ? `\nThe ${readSpec(ready).labels[worst.index]} requirement removed the most.` : '\nNo unpaved roads on the chosen land here.';
     }
-    say(text);
+    if (morningOn() && result.spots.length) return void checkMorningSun(result.spots, text);
+    say(result.matching ? `${text} The list has the best ${result.spots.length}.` : text);
+    listSpots(result.spots);
+  }
 
-    result.spots.forEach((s, i) => {
+  /** Narrow the ranked spots to those with direct sun in time. */
+  async function checkMorningSun(spots: Ranked[], text: string) {
+    const run = ++morningRun;
+    const [hours, mins] = field('morningBy').value.split(':').map(Number);
+    if (!ready || !Number.isFinite(hours)) return say(`${text}\nPick a time for the morning sun filter.`);
+    showDate();
+    checkedDate = field('morningDate').value;
+    const { width, height } = boxSizeM(ready);
+    const area = { ...centre(ready), halfKm: Math.ceil(Math.max(width, height) / 200) / 10 + 0.2 };
+    say(`${text}\nChecking morning sun…`);
+    const answer = await sun.morning(area, spots, hours * 60 + mins, allowedArea === areaId,
+      (message) => { if (run === morningRun) say(`${text}\n${message}`); });
+    if (run !== morningRun || answer.kind === 'superseded') return;
+    if (answer.kind === 'error') return say(`${text}\n${answer.message}`, true);
+    if (answer.kind === 'needsTerrain') {
+      say(`${text}\nThe morning sun filter needs the terrain for this area: about ${terrainMB(area.halfKm)} MB to download.`);
+      list.append(el('li', '', button('Load terrain and check', 'btn camps-load', () => {
+        allowedArea = areaId;
+        list.replaceChildren();
+        void checkMorningSun(spots, text);
+      })));
+      return;
+    }
+    const passing = spots.filter((_, i) => answer.passes[i]);
+    const by = field('morningBy').value;
+    const found = passing.length
+      ? `${passing.length} of ${answer.passes.length} spots checked, best first, have direct sun by ${by} (${answer.day}).`
+      : `None of the best ${answer.passes.length} spots has direct sun by ${by} (${answer.day}). Try a later time.`;
+    say(`${text}\n${found} Dots show every point passing the other filters.`);
+    listSpots(passing);
+  }
+
+  /** Replace the numbered markers and the list. */
+  function listSpots(spots: Ranked[]) {
+    for (const m of markers) m.remove();
+    markers = [];
+    sunLines = [];
+    list.replaceChildren();
+
+    spots.forEach((s, i) => {
       const dot = el('button', 'camps-rank', String(i + 1)) as HTMLButtonElement;
       dot.type = 'button';
       dot.setAttribute('aria-label', `Spot ${i + 1}`);
@@ -289,7 +352,12 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
 
   go.addEventListener('click', searchView);
   let debounce = 0;
-  form.addEventListener('input', () => {
+  form.addEventListener('input', (e) => {
+    if ((e.target as HTMLInputElement).name === 'morningDate') {
+      const at = ready ? centre(ready) : { lat: map.getCenter().lat, lon: map.getCenter().lng };
+      sun.setDate((e.target as HTMLInputElement).value, at.lat, at.lon);
+      fillSunLines();
+    }
     clearTimeout(debounce);
     debounce = window.setTimeout(runSearch, 150);
   });
@@ -318,7 +386,10 @@ export function createCampsMode(map: MlMap, sun: SpotSunSource): AppMode & { pop
     // The results stay on the map in both modes; only the panel is Camps mode's own.
     enter() {
       active = true;
-      fillSunLines();
+      showDate();
+      // The date may have been changed in Sun mode.
+      if (morningOn() && ready && field('morningDate').value !== checkedDate) runSearch();
+      else fillSunLines();
       remember();
       // The first time, open the sheet far enough to show the filters.
       if (!entered && narrowScreen() && sheetState() === 'peek') setSheet('half');

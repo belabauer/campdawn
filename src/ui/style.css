@@ -72,7 +72,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   .camps-status { scroll-margin-top: 80px; }
   #camps-go { position: sticky; bottom: 0; z-index: 1; flex: none; }
   /* Smaller text in a field makes iOS zoom the page when it is tapped. */
-  .camps-filters input[type="number"] { font-size: 16px; }
+  .camps-filters input[type="number"], .camps-filters input[type="time"], .camps-filters input[type="date"] { font-size: 16px; }
   .camps-legend { z-index: 3; }
   /* What the map has above the credits, less the install banner. */
   body .camps-legend .legend-body { max-height: calc(55dvh - 190px); }
@@ -199,6 +199,7 @@ body.mode-sun .camps-more { display: none; }
 .camps-filters fieldset label { display: inline-block; margin-right: 10px; white-space: nowrap; }
 .camps-filters .line { display: block; }
 .camps-filters input[type="number"] { width: 72px; padding: 4px 8px; }
+.camps-filters input[type="time"], .camps-filters input[type="date"] { flex: none; padding: 4px 8px; }
 .camps-filters input[type="checkbox"], .camps-basemap input { accent-color: var(--camps); }
 .btn.primary { background: var(--camps); border-color: var(--camps); color: #fff; font-weight: 600; }
 .btn.primary:disabled { opacity: 0.6; cursor: default; }
@@ -210,6 +211,7 @@ body.mode-sun .camps-more { display: none; }
 .camps-results button:hover, .camps-results button:focus-visible { background: var(--bg); }
 .camps-rank { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font: 700 12px system-ui, sans-serif; color: #fff; background: #1f6f43; border: 2px solid #fff; box-shadow: 0 0 2px #000; cursor: pointer; }
 .camps-results button .camps-rank { width: 24px; }
+.camps-results button.camps-load { justify-content: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-weight: 600; }
 .camps-rank.active { background: #d1495b; }
 .camps-sub, .camps-warn { display: block; font-size: 12px; color: var(--muted); }
 .camps-warn { color: var(--warn); }

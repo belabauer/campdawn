@@ -141,6 +141,11 @@
               <label><input type="checkbox" name="terrain" value="flat"> Flat</label>
               <label><input type="checkbox" name="terrain" value="slope"> Hillside</label>
             </fieldset>
+            <fieldset>
+              <legend>Morning sun</legend>
+              <label class="line"><input type="checkbox" name="morning"> Direct sun by <input class="input" type="time" name="morningBy" value="08:00" aria-label="Time of day"></label>
+              <label class="line">on <input class="input" type="date" name="morningDate" aria-label="Date"></label>
+            </fieldset>
           </form>
           <button id="camps-go" class="btn primary" type="button" data-above-peek disabled>Search this view</button>
           <p id="camps-status" class="camps-status" role="status" data-above-peek></p>
@@ -191,6 +196,8 @@
           <ul>
             <li>Move the map and press <b>Search this view</b>. It searches what you can see, up to the middle 12 × 12 mi, and needs a connection.</li>
             <li>The filters set land manager, distance from pavement, unpaved driving, ground slope and terrain. Changing them updates the results at once.</li>
+            <li><b>Morning sun</b> keeps only spots with direct sun by a time you pick, on a date you pick. It works down the ranked list and needs the area's terrain; it asks before downloading it.</li>
+            <li>Tap a spot for its <b>sunrise and sunset</b> behind the terrain. Spots stay on the map when you switch to Sun.</li>
             <li>The best 20 spots are numbered on the map and in the list. Tap one for its details and a Google Maps link.</li>
             <li>Roads and land boundaries can be out of date or wrong. Check the rules, closures and gates for any spot before you go.</li>
           </ul>

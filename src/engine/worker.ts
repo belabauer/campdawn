@@ -4,7 +4,8 @@
  * crossings for a point are cheap and run on the main thread.
  */
 import { loadTiers, type TierInfo } from './dem-loader.ts';
-import { areaTiers, downloadArea } from './area.ts';
+import { areaTiers, downloadArea, loadAreaRings } from './area.ts';
+import { checkMorning, type Checked, type MorningRule } from './morning.ts';
 import { areaAt, deleteArea, type AreaMeta } from './store.ts';
 import { cropGrid } from './dem.ts';
 import { computeHorizon, type HorizonData } from './horizon.ts';
@@ -16,13 +17,20 @@ export type WorkerRequest =
     kind: 'overlay'; id: number; lat: number; lon: number; eyeHeight: number;
     start: number; end: number; stepMin: number; sweepHalfKm: number; displayHalfKm: number;
   }
-  | { kind: 'download'; id: number; lat: number; lon: number; areaId: string; name: string; halfKm: number };
+  | { kind: 'download'; id: number; lat: number; lon: number; areaId: string; name: string; halfKm: number }
+  | ({
+    /** lat, lon, halfKm: the square that holds the spots. */
+    kind: 'morning'; id: number; lat: number; lon: number; halfKm: number;
+    spots: { lat: number; lon: number }[]; mayDownload: boolean;
+  } & MorningRule);
 
 export type WorkerResponse =
   | { kind: WorkerRequest['kind']; id: number; type: 'progress'; message: string; fraction?: number }
   | { kind: 'horizon'; id: number; type: 'done'; horizon: HorizonData; tiers: TierInfo[]; area: string | null; dataMs: number; horizonMs: number }
   | { kind: 'overlay'; id: number; type: 'done'; overlay: SunOverlay; cellM: number; area: string | null; dataMs: number; computeMs: number }
   | { kind: 'download'; id: number; type: 'done'; area: AreaMeta }
+  /** checked is null when the terrain would have to be downloaded and may not be. */
+  | { kind: 'morning'; id: number; type: 'done'; checked: Checked[] | null }
   | { kind: WorkerRequest['kind']; id: number; type: 'error'; message: string; stack?: string };
 
 const ctx = self as unknown as {
@@ -42,6 +50,8 @@ ctx.onmessage = (e) => {
   if (e.data.kind === 'download') { void download(e.data); return; }
   latest[e.data.kind] = e.data.id;
   running[e.data.kind]?.abort(new DOMException('superseded', 'AbortError'));
+  // The morning filter takes seconds: it runs beside the queue and yields between spots.
+  if (e.data.kind === 'morning') { void morning(e.data); return; }
   const req = e.data;
   queue = queue.then(() => handle(req));
 };
@@ -61,8 +71,51 @@ async function download(req: Extract<WorkerRequest, { kind: 'download' }>): Prom
   }
 }
 
+type Rings = Awaited<ReturnType<typeof loadAreaRings>>;
+/** Terrain loaded for the campsite spots of one search. Point queries inside it use it too, so their times agree. */
+let searchRings: Rings | null = null;
+/** The load in progress or done, by area. A changed filter meanwhile waits for it rather than starting again. */
+let ringsLoad: { key: string; rings: Promise<Rings> } | null = null;
+let ringsProgress: (message: string) => void = () => {};
+
+const inside = (b: Rings['bounds'], p: { lat: number; lon: number }) => p.lon >= b.west && p.lon <= b.east && p.lat >= b.south && p.lat <= b.north;
+
+function loadRings(lat: number, lon: number, halfKm: number): Promise<Rings> {
+  const key = `${lat},${lon},${halfKm}`;
+  if (ringsLoad?.key !== key) {
+    searchRings = null; // one area's terrain at a time
+    const rings = loadAreaRings(lat, lon, halfKm, (p) => ringsProgress(`Loading ${p.tier} terrain: ${p.tilesDone}/${p.tilesTotal} tiles`));
+    const mine = { key, rings };
+    ringsLoad = mine;
+    rings.then((r) => { if (ringsLoad === mine) searchRings = r; }, () => { if (ringsLoad === mine) ringsLoad = null; });
+  }
+  return ringsLoad.rings;
+}
+
+async function morning(req: Extract<WorkerRequest, { kind: 'morning' }>): Promise<void> {
+  const { id, kind } = req;
+  const say = (message: string) => { if (latest.morning === id) ctx.postMessage({ kind, id, type: 'progress', message }); };
+  try {
+    const stored = await areaAt(req.lat, req.lon).catch(() => undefined);
+    let tiers;
+    if (stored && req.spots.every((s) => inside(stored.bounds, s))) tiers = (await areaTiers(stored, req.lat)).tiers;
+    else if (searchRings && req.spots.every((s) => inside(searchRings!.bounds, s))) tiers = searchRings.tiers;
+    else if (!req.mayDownload) { ctx.postMessage({ kind, id, type: 'done', checked: null }); return; }
+    else {
+      ringsProgress = say;
+      tiers = (await loadRings(req.lat, req.lon, req.halfKm)).tiers;
+    }
+    if (latest.morning !== id) return;
+    const checked = await checkMorning(req.spots, tiers, req,
+      (tried, passed, of) => say(`Checking morning sun: ${tried} of ${of} spots, ${passed} so far`), () => latest.morning !== id);
+    if (checked) ctx.postMessage({ kind, id, type: 'done', checked });
+  } catch (err) {
+    ctx.postMessage({ kind, id, type: 'error', message: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
+  }
+}
+
 /** Elevation around a point: from a downloaded area when one covers it, else from USGS online. */
-async function elevationFor(lat: number, lon: number, onProgress: (m: string) => void, signal: AbortSignal) {
+async function elevationFor(lat: number, lon: number, point: boolean, onProgress: (m: string) => void, signal: AbortSignal) {
   let area: AreaMeta | undefined;
   try {
     area = await areaAt(lat, lon);
@@ -75,18 +128,19 @@ async function elevationFor(lat: number, lon: number, onProgress: (m: string) =>
     onProgress(`Reading offline area "${area.name}"…`);
     return { ...(await areaTiers(area, lat)), area: area.name };
   }
+  if (point && searchRings && inside(searchRings.bounds, { lat, lon })) return { tiers: searchRings.tiers, info: searchRings.info, area: null };
   const r = await loadTiers(lat, lon, (p) => onProgress(`Loading ${p.tier} elevation: ${p.tilesDone}/${p.tilesTotal} tiles`), undefined, signal);
   return { ...r, area: null };
 }
 
-async function handle(req: Exclude<WorkerRequest, { kind: 'download' }>): Promise<void> {
+async function handle(req: Extract<WorkerRequest, { kind: 'horizon' | 'overlay' }>): Promise<void> {
   const { id, kind, lat, lon } = req;
   if (latest[kind] !== id) return;
   const ctrl = new AbortController();
   running[kind] = ctrl;
   try {
     const t0 = performance.now();
-    const { tiers, info, area } = await elevationFor(lat, lon, (message) => ctx.postMessage({ kind, id, type: 'progress', message }), ctrl.signal);
+    const { tiers, info, area } = await elevationFor(lat, lon, kind === 'horizon', (message) => ctx.postMessage({ kind, id, type: 'progress', message }), ctrl.signal);
     if (ctrl.signal.aborted) return; // superseded while loading; the client ignores stale answers anyway
     const t1 = performance.now();
 

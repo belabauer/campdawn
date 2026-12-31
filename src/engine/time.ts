@@ -55,6 +55,13 @@ export function addDays(d: LocalDate, n: number): LocalDate {
   return { year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() };
 }
 
+/** UTC instant of a clock time (minutes after midnight) on a calendar date in a zone. */
+export function localTime(d: LocalDate, minutes: number, tz: string): number {
+  const guess = Date.UTC(d.year, d.month - 1, d.day, 0, minutes);
+  const t = guess - tzOffsetMs(guess, tz);
+  return guess - tzOffsetMs(t, tz);
+}
+
 /** [start, end) of a local calendar day, as UTC ms. Handles 23/25-hour DST days. */
 export function localDayRange(d: LocalDate, tz: string): [number, number] {
   const n = addDays(d, 1);

@@ -6,7 +6,7 @@ import { EngineClient, type HorizonResult, type OverlayResult } from '../../engi
 import { flatDay, sunPath, terrainDay, type DayResult } from '../../engine/crossings.ts';
 import { sunPosition } from '../../engine/sun.ts';
 import {
-  addDays, formatTime, isoDate, localDayRange, parseIsoDate, timeZoneAt, todayIn, type LocalDate,
+  addDays, formatTime, isoDate, localDayRange, localTime, parseIsoDate, timeZoneAt, todayIn, type LocalDate,
 } from '../../engine/time.ts';
 import { $, readPref, writePref } from '../dom.ts';
 import { M_PER_MILE } from '../../engine/geo.ts';
@@ -32,6 +32,13 @@ let bandManual: number | null = null;
 interface Point { lat: number; lon: number; source: 'map' | 'gps' | 'link' | 'typed' | 'example' | 'spot'; accuracy?: number }
 
 /** Sun times for a campsite spot, ready to show. */
+export type MorningAnswer =
+  /** Whether each spot checked, in the order given, has direct sun in time. */
+  | { kind: 'done'; passes: boolean[]; day: string }
+  | { kind: 'needsTerrain' }
+  | { kind: 'error'; message: string }
+  | { kind: 'superseded' };
+
 export interface SpotSun {
   /** "today", "tomorrow" or the date picked in Sun mode. */
   day: string;
@@ -275,7 +282,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       return { label, path: sunPath(a, b, p.lat, p.lon, 10, h.observerElevation) };
     });
     const crossMs = performance.now() - t0;
-    spotTimes.set(timesKey(p, date), describeTimes(terr, flat, date, today));
+    spotTimes.set(timesKey(p, date), describeTimes(terr, flat, date, today, state.tz));
 
     const fmt = (t: number) => formatTime(t, state.tz, hour12);
     $('place').textContent = `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} · ground ${feet(h.groundElevation)} · ${dateLabel(date, today)}`;
@@ -349,8 +356,8 @@ export function createSunMode(map: MlMap, client: EngineClient) {
 
   const timesKey = (at: { lat: number; lon: number }, date: LocalDate) => `${at.lat.toFixed(5)},${at.lon.toFixed(5)},${isoDate(date)}`;
 
-  function describeTimes(terr: DayResult, flat: DayResult, date: LocalDate, today: LocalDate): SpotSun {
-    const fmt = (t: number | null) => (t === null ? '—' : formatTime(t, state.tz, hour12));
+  function describeTimes(terr: DayResult, flat: DayResult, date: LocalDate, today: LocalDate, tz: string): SpotSun {
+    const fmt = (t: number | null) => (t === null ? '—' : formatTime(t, tz, hour12));
     const times = terr.state === 'none' ? 'No direct sun all day'
       : terr.state === 'allDay' ? 'Direct sun all day'
       : `Sunrise ${fmt(terr.sunrise)} · sunset ${fmt(terr.sunset)}${terr.windows.length > 1 ? ' (with gaps)' : ''}`;
@@ -421,9 +428,37 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       const date = currentDate();
       const [s, e] = localDayRange(date, state.tz);
       const flat = flatDay(s, e, lat, lon);
-      return { ...describeTimes(flat, flat, date, todayIn(state.tz)), note: 'Flat horizon only: terrain not known here' };
+      return { ...describeTimes(flat, flat, date, todayIn(state.tz), state.tz), note: 'Flat horizon only: terrain not known here' };
     },
     knownAt,
+    /** The date in use, as yyyy-mm-dd: today where the spot is, unless one was picked. */
+    dateAt: (lat: number, lon: number) => isoDate(state.date ?? todayIn(timeZoneAt(lat, lon))),
+    setDate(iso: string, lat: number, lon: number) {
+      const date = parseIsoDate(iso);
+      if (!date) return;
+      state.date = isoDate(date) === isoDate(todayIn(timeZoneAt(lat, lon))) ? null : date;
+      if (state.point) render();
+    },
+    /** Which of these spots have direct sun by a clock time, working down the list. */
+    async morning(
+      area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
+      minutes: number, mayDownload: boolean, onProgress: (message: string) => void,
+    ): Promise<MorningAnswer> {
+      const tz = timeZoneAt(area.lat, area.lon);
+      const today = todayIn(tz);
+      const date = state.date ?? today;
+      const [start, end] = localDayRange(date, tz);
+      const rule = { start, end, by: localTime(date, minutes, tz), eyeHeight: EYE_HEIGHT, want: 20, tries: 100 };
+      try {
+        const checked = await client.morning(area, spots.map((s) => ({ lat: s.lat, lon: s.lon })), rule, mayDownload, onProgress);
+        if (!checked) return { kind: 'needsTerrain' };
+        for (const c of checked) spotTimes.set(timesKey(c, date), describeTimes(c.day, flatDay(start, end, c.lat, c.lon), date, today, tz));
+        return { kind: 'done', passes: checked.map((c) => c.passes), day: dateLabel(date, today) };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return message === 'superseded' ? { kind: 'superseded' } : { kind: 'error', message };
+      }
+    },
     /** Put the pin on a campsite spot, unless it is there already. */
     pinSpot(lat: number, lon: number) {
       if (state.point?.lat !== lat || state.point.lon !== lon || (!state.result && !loading)) setPoint({ lat, lon, source: 'spot' });

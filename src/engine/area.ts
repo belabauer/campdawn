@@ -7,7 +7,7 @@
  */
 import sources from '../../config/sources.json' with { type: 'json' };
 import { ElevationGrid, type DemTier } from './dem.ts';
-import { loadTier, type LoadProgress, type TierConfig, type TierInfo } from './dem-loader.ts';
+import { loadTier, NoElevationError, type LoadProgress, type TierConfig, type TierInfo } from './dem-loader.ts';
 import { DEG, M_PER_DEG_LAT } from './geo.ts';
 import { getGrid, hasTile, putArea, putGrid, putTile, type AreaBounds, type AreaMeta, type StoredGrid } from './store.ts';
 
@@ -97,6 +97,26 @@ function areaTierConfigs(halfKm: number): TierConfig[] {
     // near: just the area; mid and far: the area plus their usual reach.
     return { ...t, radiusKm: name === 'near' ? halfKm : halfKm + t.radiusKm, reuseMarginKm: 0.2 };
   });
+}
+
+/**
+ * The same rings for an area, kept in memory only: for work on many spots in it,
+ * such as the morning sun filter. `bounds` is what the finest ring covers.
+ */
+export async function loadAreaRings(
+  lat: number, lon: number, halfKm: number,
+  onProgress: (p: LoadProgress) => void,
+  signal?: AbortSignal,
+): Promise<{ tiers: DemTier[]; info: TierInfo[]; bounds: AreaBounds }> {
+  const base = sources.tiers as TierConfig[];
+  const loadedRings = await Promise.all(areaTierConfigs(halfKm).map((cfg) => loadTier(cfg, lat, lon, onProgress, signal)));
+  const near = loadedRings[0];
+  if (near.info.missingTiles.length === near.info.tiles.length) throw new NoElevationError('coverage');
+  return {
+    tiers: loadedRings.map((r, i) => ({ grid: r.grid, radiusM: base.find((x) => x.name === TIER_NAMES[i])!.radiusKm * 1000 })),
+    info: loadedRings.map((r) => ({ ...r.info, radiusKm: base.find((x) => x.name === r.info.name)!.radiusKm, fromCache: false, ms: 0 })),
+    bounds: { west: near.grid.west, east: near.grid.east, south: near.grid.south, north: near.grid.north },
+  };
 }
 
 export interface DownloadProgress { phase: 'elevation' | 'map'; message: string; fraction: number }

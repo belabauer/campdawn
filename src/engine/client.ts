@@ -5,6 +5,7 @@
 import { Horizon } from './horizon.ts';
 import type { WorkerRequest, WorkerResponse } from './worker.ts';
 import type { TierInfo } from './dem-loader.ts';
+import type { Checked, MorningRule } from './morning.ts';
 import type { SunOverlay } from './overlay.ts';
 import type { AreaMeta } from './store.ts';
 
@@ -66,6 +67,7 @@ export class EngineClient {
       delete this.pending[m.kind];
       if (m.type === 'error') { console.error(`engine ${m.kind} failed:`, m.stack ?? m.message); p.reject(new Error(m.message)); }
       else if (m.kind === 'horizon') p.resolve({ horizon: new Horizon(m.horizon), tiers: m.tiers, area: m.area, dataMs: m.dataMs, horizonMs: m.horizonMs });
+      else if (m.kind === 'morning') p.resolve(m.checked);
       else if (m.kind === 'overlay') p.resolve({ overlay: m.overlay, cellM: m.cellM, area: m.area, dataMs: m.dataMs, computeMs: m.computeMs });
       else p.resolve(m.area);
     };
@@ -91,6 +93,14 @@ export class EngineClient {
     onProgress?: (m: string) => void,
   ): Promise<OverlayResult> {
     return this.send({ kind: 'overlay', lat, lon, start, end, ...opts }, onProgress);
+  }
+
+  /** The "direct sun by" filter. Null: the terrain would have to be downloaded and may not be. */
+  morning(
+    area: { lat: number; lon: number; halfKm: number }, spots: { lat: number; lon: number }[],
+    rule: MorningRule, mayDownload: boolean, onProgress?: (m: string) => void,
+  ): Promise<Checked[] | null> {
+    return this.send({ kind: 'morning', ...area, spots, mayDownload, ...rule }, onProgress);
   }
 
   /** Download and store an offline area of ±halfKm around a point. One download at a time. */

@@ -9,7 +9,7 @@ import type { Feature, FeatureCollection } from 'geojson';
 
 export type WorkerRequest =
   | { type: 'prepare'; id: number; area: BBox }
-  | { type: 'search'; id: number; spec: SearchSpec };
+  | { type: 'search'; id: number; spec: SearchSpec; limit: number };
 
 export type WorkerResponse =
   | { type: 'progress'; id: number; message: string }
@@ -28,7 +28,7 @@ onmessage = async (e: MessageEvent<WorkerRequest>) => {
     if (req.type === 'search') {
       if (!data) return;
       const t0 = performance.now();
-      const result = search(data.spots, req.spec);
+      const result = search(data.spots, req.spec, req.limit);
       send({ type: 'results', id: req.id, result, ms: performance.now() - t0 });
       return;
     }

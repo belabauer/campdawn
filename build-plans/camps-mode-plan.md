@@ -1,18 +1,17 @@
 # campdawn plan: Camps mode (merging in Campspur)
 
-Dec 31, 2026 · steps 1–3 done on branch `camps-mode`, not published
+Dec 31, 2026 · steps 1–3 and 6 done on branch `camps-mode`, not published · step 4 later · step 5 dropped
 
 ## Overview
 
-Campspur (`~/projects/campsite-finder`) finds promising dispersed campsites on unpaved roads on US public land. This plan merges it into campdawn as a second mode, **Camps**, next to **Sun**, and then removes Campspur entirely. Both modes share one map, one location, one set of downloaded areas and one installed app.
+Campspur (`~/projects/campsite-finder`) finds promising dispersed campsites on unpaved roads on US public land. This plan merges it into campdawn as a second mode, **Camps**, next to **Sun**. Campspur's repository is kept, private. Both modes share one map, one location, one set of downloaded areas and one installed app.
 
 **Goals**
 
 - Everything Campspur does today works in campdawn, on the desktop website as well as on the phone (see [Feature checklist](#feature-checklist)). The one deliberate exception is the largest search size.
 - Search results for the same area are unchanged.
 - One area download serves both modes, so a campsite search works with no signal.
-- Link the modes: see the sun at a found spot, and later filter spots by morning sun.
-- Nothing is lost when Campspur is removed.
+- Link the modes: see the sun at a found spot, and filter spots by morning sun.
 
 **Non-goals**
 
@@ -24,7 +23,7 @@ Campspur (`~/projects/campsite-finder`) finds promising dispersed campsites on u
 
 ## Settled
 
-- **Campspur is removed** once campdawn has all of it: repository, local folder and leftover browser data.
+- **Campspur is kept.** Its repository stays private and its site unpublished; nothing of it is deleted.
 - **One window size: 20 × 20 km (about 12 × 12 mi).** It is the largest Camps search (Campspur allows 30 × 30 km) and the size of a downloaded area. The 10 × 10 km choice goes away; areas already downloaded at that size keep working.
 - **Miles and feet in both modes**, with no units setting. The code keeps working in metres. campdawn's elevations, distances, map scale and area sizes change from metric.
 
@@ -36,13 +35,13 @@ A **Sun / Camps** switch at the top of the panel. The last mode is remembered (`
 
 | | Shared | Sun mode | Camps mode |
 | --- | --- | --- | --- |
-| Map | topo, zoom, scale, location, offline area outlines | pin, sun overlay, its chip and legend | roads, public land, searched area, match dots, numbered spots, legend, topo/aerial choice, compass |
+| Map | all of it: topo/aerial, pin, sun overlay, roads, public land, searched area, match dots, numbered spots, legends, offline area outlines | | |
 | Panel | bottom sheet, offline areas, help, update notice | sun times, date, horizon chart | filters, search button, status, ranked results |
-| Tap on the map | | moves the pin | on a spot, shows its details; elsewhere, nothing |
+| Tap on the map | on a spot, shows its details and sun times | elsewhere, moves the pin | elsewhere, the overlay's value if it is on |
 
-Switching modes hides the other mode's layers and panel. It does not throw away its results or its filter settings.
+Switching modes changes the panel only; the map stays as it is (changed after trying step 3: campsites found in Camps should stay visible in Sun).
 
-**Desktop** (wider than 800 px). The map fills the window beside campdawn's side panel, which is on the right (Campspur's is on the left) and 360–460 px wide. The switch sits at its top. In Camps mode the panel holds the filters, the search button, the status and the ranked list, in that order, with offline areas below. Topo/aerial takes the top left of the map, where the sun chip sits in Sun mode; the Camps legend takes the bottom right. Camps styles need a dark version, which Campspur does not have. Campspur's phone layout starts at 700 px today and moves to campdawn's 800 px.
+**Desktop** (wider than 800 px). The map fills the window beside campdawn's side panel, which is on the right (Campspur's is on the left) and 360–460 px wide. The switch sits at its top. In Camps mode the panel holds the filters, the search button, the status and the ranked list, in that order, with offline areas below. The sun chip and topo/aerial sit side by side at the top left of the map; the Camps legend takes the bottom right. Camps styles need a dark version, which Campspur does not have. Campspur's phone layout starts at 700 px today and moves to campdawn's 800 px.
 
 **Phone.** campdawn's sheet (`src/ui/sheet.ts`) serves both modes, with each mode saying where its peek line is. One difference matters: campdawn's map fills the screen behind the sheet, while Campspur ends its map where the sheet begins. "Search this view" must therefore search only the part of the map not covered by the sheet.
 
@@ -52,8 +51,9 @@ Switching modes hides the other mode's layers and panel. It does not throw away 
 
 ### Linking the modes
 
-- **Sun here** on a spot's details drops the pin there and switches to Sun mode.
-- **Morning sun** filter: "direct sun by 8:00" on a chosen date. A horizon takes 50–250 ms on a laptop (unmeasured on a phone), so it runs only on spots that already pass every other filter, in rank order, until 20 are listed or 100 have been tried.
+- **Sun times on a spot.** A spot's popup gives its sunrise and sunset behind the terrain and moves the pin there: at once in Sun mode, on a button in Camps mode (it can cost a download). **Open in Sun mode** shows the horizon chart.
+- **Morning sun** filter: "direct sun by 8:00" on a chosen date. It runs only on spots that already pass every other filter, in rank order, until 20 are listed or 100 have been tried. The date is the same one Sun mode uses.
+- **Same terrain, same times.** The filter uses a downloaded area when one covers the search, otherwise three elevation rings around the searched area, held in memory. Point queries inside the searched area use those rings too.
 
 ### Code layout
 
@@ -61,7 +61,7 @@ Switching modes hides the other mode's layers and panel. It does not throw away 
 src/engine/            shared: dem, dem-loader, geo, net, store, area
 src/engine/camps/      roads, candidates, distance, deadends, terrain, land, water,
                        search, spec, fetch, cache, pipeline, worker
-src/engine/            sun: horizon, crossings, overlay, time, sun, worker (as today)
+src/engine/            sun: horizon, crossings, overlay, time, sun, morning, worker
 src/ui/                shell: main, map-ui, sheet, offline, help, tiles, mode, link, units, dom, notices
 src/ui/sun/            panel, chart, sun-layer, controls
 src/ui/camps/          panel, layers, legend
@@ -154,7 +154,7 @@ Not ticked: the code for these came over unchanged, but the situations did not c
 
 ## Steps
 
-Pushing to `main` publishes the site, so each step is built on a branch and merged when its exit check passes. Step 3 is merged together with step 4, so the published app never has a Camps mode that fails offline. Every code step ends with `npm test` and `npm run build` passing.
+Pushing to `main` publishes the site, so each step is built on a branch and merged when its exit check passes. The plan was to merge step 3 together with step 4, so the published app never has a Camps mode that fails offline. With step 4 put off, whether to publish before it is still to be decided. Every code step ends with `npm test` and `npm run build` passing.
 
 ### 1. Check the two risks
 
@@ -206,6 +206,8 @@ Differences from the design: on phones the Camps sheet's half height is 45% of t
 
 ### 4. Offline campsite search
 
+**Put off** until after step 6.
+
 - Database version 2 and the `layers` store; download and delete them with the area.
 - **Add campsite data** for existing areas.
 - Build the search grid from stored rings.
@@ -217,28 +219,23 @@ Differences from the design: on phones the Camps sheet's half height is 45% of t
 
 ### 5. Remove Campspur
 
-Only after steps 3 and 4 are published and the checklist has been run again on the published site.
-
-- **Keep a backup.** Save the whole history to one file outside both folders (`git bundle create ~/projects/campspur.bundle --all`, then `git bundle verify` on it).
-- **Keep its plan.** `PLAN.md` holds the data-source notes, the known data problems, the test results and the later phases. It is not tracked on Campspur's current branch. Copy it to `build-plans/campspur-plan.md` and list that file in `.git/info/exclude`, so it stays off the public repository.
-- **Clear leftovers in browsers.** campdawn and Campspur were on the same web address (`belabauer.github.io`), so campdawn can delete the old `campsite-finder` database and `campspur-` settings, once.
-- **Delete** the GitHub repository `belabauer/campspur` and the folder `~/projects/campsite-finder`. Neither can be undone, so each needs the owner's explicit go-ahead at that time.
-
-**Exit:** the backup verifies, the plan copy exists, and both are gone.
+**Dropped** (Dec 31, 2026). The repository is private and there is nothing wrong with keeping it.
 
 ### 6. Connect the modes
 
-- **Sun here** on spot details.
-- **Morning sun** filter. It works inside downloaded areas first. Online it needs the area's elevation rings loaded into memory (about as much data as an area download), so it asks before loading them.
+- Sun times on spot details.
+- **Morning sun** filter. Inside a downloaded area it reads stored data. Online it needs the elevation rings for the searched area (34–54 MB downloaded near Flagstaff, depending on the area), so it says how much and asks first.
 
-**Tests added:** on synthetic terrain, the filter keeps the east-facing spot and drops the one behind a ridge.
+**Tests added:** on synthetic terrain, the filter keeps the east-facing spot and drops the one behind a ridge; it stops after 20 passes or 100 tries; clock times across a change of clocks.
 
 **Exit:** a filtered spot's sunrise matches what Sun mode shows for it.
+
+**Done on the branch (Dec 31, 2026).** 74 tests pass. Near Flagstaff, three filtered spots gave the same sunrise and sunset in Sun mode, one of them also after a reload with Sun mode loading its own terrain. In a desktop browser, checking 61 spots after a change of time took about 7 s with the terrain loaded. Not tried: an iPhone (speed and memory), and the filter over a downloaded area.
 
 ## Open questions
 
 Each has a default, so none blocks step 1.
 
-1. **Campspur's history and plan.** campdawn's repository is public; Campspur's is now private. Default: copy the code in without its history, and keep the history (backup file) and `PLAN.md` on this computer only.
+1. **Campspur's history and plan.** campdawn's repository is public; Campspur's is private. The code was copied in without its history; the history and `PLAN.md` stay with Campspur.
 2. **Licence.** Campspur has no licence file. Default: the moved code takes campdawn's MIT OR Apache-2.0, which makes it public under that licence.
 3. **Overpass load.** It is a shared free service. Default: one request per area and the existing 30 s back-off; if other people start using the app heavily, prepare road files instead.

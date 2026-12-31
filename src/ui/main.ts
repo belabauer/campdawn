@@ -60,6 +60,9 @@ const sun = createSunMode(map, client);
 const camps = createCampsMode(map, {
   known: sun.knownAt,
   compute: sun.sunAt,
+  dateAt: sun.dateAt,
+  setDate: sun.setDate,
+  morning: sun.morning,
   open: (lat, lon) => {
     setMode('sun');
     sun.pinSpot(lat, lon);
