@@ -13,6 +13,8 @@
   --error: #b42318;
   --chip-active: #15171c;
   --chip-active-text: #fff;
+  --camps: #1f6f43;
+  --warn: #9a5b00;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -31,6 +33,8 @@
     --error: #ff8a80;
     --chip-active: #eef0f3;
     --chip-active-text: #0f1115;
+    --camps: #2b8a57;
+    --warn: #e3a94f;
     color-scheme: dark;
   }
 }
@@ -56,14 +60,32 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     box-shadow: 0 -4px 18px rgba(0,0,0,0.14); overscroll-behavior: contain; padding-top: 0; gap: 10px;
   }
   #panel.sheet-peek { overflow: hidden; }
-  .sheet-handle { display: flex; justify-content: center; position: sticky; top: 0; z-index: 2; background: var(--panel); margin: 0 -16px; padding: 8px 0 8px; touch-action: none; cursor: grab; }
+  .sheet-handle { display: flex; flex: none; justify-content: center; position: sticky; top: 0; z-index: 2; background: var(--panel); border: 0; margin: 0 -16px; padding: 8px 0 8px; touch-action: none; cursor: grab; }
   .sheet-handle span { width: 40px; height: 5px; border-radius: 3px; background: var(--line); }
-  #panel header.bar { display: none; }
+  #panel header.bar h1 { display: none; }
+  .mode-switch { flex: 1; }
+  .mode-switch button { flex: 1; }
+  #map { bottom: var(--map-bottom, var(--peek, 40dvh)); }
+  /* Camps at the lowest height: just the switch, the search button and the status. */
+  #panel.sheet-peek :is(.camps-note, .camps-filters) { display: none; }
+  /* Always in reach, even while the filters run off the screen. */
+  .camps-status { scroll-margin-top: 80px; }
+  #camps-go { position: sticky; bottom: 0; z-index: 1; flex: none; }
+  /* Smaller text in a field makes iOS zoom the page when it is tapped. */
+  .camps-filters input[type="number"] { font-size: 16px; }
+  /* The Camps map credits wrap to two lines here: lift the scale bar above them. */
+  body.mode-camps .maplibregl-ctrl-bottom-left { bottom: 40px; }
+  .camps-legend { z-index: 3; }
+  /* What the map has above the credits, less the install banner. */
+  body .camps-legend .legend-body { max-height: calc(55dvh - 190px); }
   .time-card { padding: 8px 10px; }
   .time-card .big { font-size: 34px; }
 }
 
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mode-switch { display: flex; gap: 2px; padding: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; }
+.mode-switch button { font: inherit; font-weight: 600; font-size: 14px; color: var(--muted); background: none; border: 0; border-radius: 999px; padding: 4px 16px; cursor: pointer; }
+.mode-switch button[aria-pressed="true"] { background: var(--chip-active); color: var(--chip-active-text); }
 h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
 h2 { font-size: 15px; margin: 6px 0 0; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -118,6 +140,7 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .hints li { margin: 2px 0; }
 .status { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 8px; }
 .foot { margin-top: auto; font-size: 11px; color: var(--muted); }
+.foot a { color: inherit; }
 
 .pin { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.4); }
 
@@ -154,6 +177,57 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .ov-row input[type=range] { flex: 1; max-width: 220px; accent-color: var(--accent); }
 .ov-band-note { font-size: 12px; color: var(--muted); }
 .linkish { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+
+/* Camps mode. The wrong mode's map controls stay out of the way. */
+body.mode-sun :is(.camps-legend, .camps-basemap, .maplibregl-ctrl-compass) { display: none; }
+body.mode-camps :is(.overlay-chip, .legend-bar) { display: none; }
+.camps-note { margin: 0; font-size: 12px; color: var(--muted); }
+.camps-filters { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+.camps-filters fieldset { border: 0; padding: 0; margin: 0; }
+.camps-filters legend { font-weight: 600; padding: 0; }
+.camps-filters fieldset label { display: inline-block; margin-right: 10px; white-space: nowrap; }
+.camps-filters .line { display: block; }
+.camps-filters input[type="number"] { width: 72px; padding: 4px 8px; }
+.camps-filters input[type="checkbox"], .camps-basemap input { accent-color: var(--camps); }
+.btn.primary { background: var(--camps); border-color: var(--camps); color: #fff; font-weight: 600; }
+.btn.primary:disabled { opacity: 0.6; cursor: default; }
+.camps-status { margin: 0; font-size: 12px; color: var(--muted); white-space: pre-line; }
+.camps-status:empty { margin-top: -10px; }
+.camps-status.error { color: var(--error); }
+.camps-results { list-style: none; margin: 0; padding: 0; }
+.camps-results button { display: flex; gap: 8px; width: 100%; padding: 7px 2px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); cursor: pointer; }
+.camps-results button:hover, .camps-results button:focus-visible { background: var(--bg); }
+.camps-rank { flex: none; width: 24px; height: 24px; padding: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font: 700 12px system-ui, sans-serif; color: #fff; background: #1f6f43; border: 2px solid #fff; box-shadow: 0 0 2px #000; cursor: pointer; }
+.camps-results button .camps-rank { width: 24px; }
+.camps-rank.active { background: #d1495b; }
+.camps-sub, .camps-warn { display: block; font-size: 12px; color: var(--muted); }
+.camps-warn { color: var(--warn); }
+.camps-popup .maplibregl-popup-content { font: 13px/1.45 system-ui, sans-serif; background: var(--panel); color: var(--text); }
+.camps-popup strong, .camps-popup a { display: block; }
+.camps-popup a { color: var(--accent); }
+.camps-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip, .camps-popup.maplibregl-popup-anchor-top-left .maplibregl-popup-tip, .camps-popup.maplibregl-popup-anchor-top-right .maplibregl-popup-tip { border-bottom-color: var(--panel); }
+.camps-popup.maplibregl-popup-anchor-bottom .maplibregl-popup-tip, .camps-popup.maplibregl-popup-anchor-bottom-left .maplibregl-popup-tip, .camps-popup.maplibregl-popup-anchor-bottom-right .maplibregl-popup-tip { border-top-color: var(--panel); }
+.camps-popup.maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--panel); }
+.camps-popup.maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--panel); }
+.camps-basemap { display: flex; gap: 8px; padding: 7px 12px; background: var(--panel); color: var(--text); border-radius: 999px; box-shadow: 0 1px 5px rgba(0,0,0,0.25); font: 600 14px system-ui, -apple-system, sans-serif; }
+.camps-basemap label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.camps-basemap input { margin: 0; }
+.camps-legend { font-size: 12px; color: var(--text); }
+.camps-legend .legend-body, .camps-legend .legend-show { background: var(--panel); color: inherit; border-radius: 10px; box-shadow: 0 1px 5px rgba(0,0,0,0.25); }
+.camps-legend .legend-body { padding: 7px 10px; max-height: 60vh; overflow-y: auto; }
+.camps-legend .legend-head { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+.camps-legend .legend-toggle { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+.camps-legend .legend-show { font: inherit; border: 0; padding: 6px 10px; cursor: pointer; }
+.camps-legend .legend-title { font-weight: 600; margin-top: 5px; }
+.camps-legend .legend-row { display: flex; align-items: center; gap: 7px; }
+.camps-legend .legend-row .legend-toggle { margin-left: auto; padding-left: 6px; }
+.camps-legend .legend-row.off .swatch, .camps-legend .legend-row.off span:not(.swatch) { opacity: 0.45; }
+.swatch { flex: none; display: inline-flex; justify-content: center; align-items: center; width: 18px; height: 14px; }
+.swatch.spot { height: 16px; width: 16px; margin: 0 1px; border-radius: 50%; font-size: 9px; font-weight: 700; color: #fff; background: #1f6f43; }
+.swatch.dot::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--c); border: 1px solid #fff; }
+.swatch.line::before { content: ''; width: 100%; border-top: 2px solid var(--c); }
+.swatch.dashed::before { content: ''; width: 100%; border-top: 2px dashed var(--c); }
+.swatch.fill::before { content: ''; width: 100%; height: 100%; background: color-mix(in srgb, var(--c) 30%, #fff); border: 1px solid var(--c); }
 
 /* Offline areas */
 .offline { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }

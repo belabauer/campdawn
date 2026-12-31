@@ -1,6 +1,6 @@
 # campdawn plan: Camps mode (merging in Campspur)
 
-Dec 31, 2026 · Draft · step 1 done, nothing built yet
+Dec 31, 2026 · steps 1–3 done on branch `camps-mode`, not published
 
 ## Overview
 
@@ -62,8 +62,8 @@ src/engine/            shared: dem, dem-loader, geo, net, store, area
 src/engine/camps/      roads, candidates, distance, deadends, terrain, land, water,
                        search, spec, fetch, cache, pipeline, worker
 src/engine/            sun: horizon, crossings, overlay, time, sun, worker (as today)
-src/ui/                shell: main, map-ui, sheet, offline, help, tiles
-src/ui/sun/            panel, chart, sun-layer
+src/ui/                shell: main, map-ui, sheet, offline, help, tiles, mode, link, units, dom, notices
+src/ui/sun/            panel, chart, sun-layer, controls
 src/ui/camps/          panel, layers, legend
 scripts/search.ts      `npm run search`
 tests/camps/           Campspur's tests
@@ -99,56 +99,58 @@ One "Download area" stores everything for both modes.
 
 ## Feature checklist
 
-What Campspur does today, read from its code. Each is checked on the desktop website and at phone width before step 3 is merged.
+What Campspur does today, read from its code. Each is checked on the desktop website and at phone width before step 3 is merged. Ticked items were checked on the branch in a desktop browser, at laptop size or emulated phone size (not yet on an iPhone).
 
 **Filters**
 
-- [ ] Land: Forest Service, BLM (both on by default), Park Service, State, Other public
-- [ ] At least N mi from pavement (default 1, steps of 0.25, up to 6)
-- [ ] Prefer farther from pavement
-- [ ] At most N mi of unpaved driving (empty means any)
-- [ ] Prefer dead-end roads
-- [ ] Ground slope up to N° (default 5)
-- [ ] Terrain: ridge, valley, flat, hillside (none ticked means any)
-- [ ] Changing a filter updates the results at once, with no new download
+- [x] Land: Forest Service, BLM (both on by default), Park Service, State, Other public
+- [x] At least N mi from pavement (default 1, steps of 0.25, up to 6)
+- [x] Prefer farther from pavement
+- [x] At most N mi of unpaved driving (empty means any)
+- [x] Prefer dead-end roads
+- [x] Ground slope up to N° (default 5)
+- [x] Terrain: ridge, valley, flat, hillside (none ticked means any)
+- [x] Changing a filter updates the results at once, with no new download
 
 **Running a search**
 
-- [ ] "Search this view", disabled while the map or a download is loading
+- [x] "Search this view", disabled while the map or a download is loading
 - [ ] Progress messages; a new search cancels the running one
-- [ ] The searched area's size, noting when only the middle of the view was used
-- [ ] Load time, and which data came from the cache
-- [ ] How many roadside points match, out of how many considered
-- [ ] When nothing matches, which requirement removed the most, or that there are no unpaved roads on the chosen land
+- [x] The searched area's size, noting when only the middle of the view was used
+- [x] Load time, and which data came from the cache
+- [x] How many roadside points match, out of how many considered
+- [x] When nothing matches, which requirement removed the most, or that there are no unpaved roads on the chosen land
 - [ ] A busy road server is retried after 30 s; errors are shown in words
-- [ ] Downloads cached for 30 days
+- [x] Downloads cached for 30 days
 
 **Results**
 
-- [ ] The best 20, numbered
-- [ ] Each shows terrain position, distance from pavement, unpaved driving distance, slope, elevation, road name, dead end, land manager, score and coordinates
+- [x] The best 20, numbered
+- [x] Each shows terrain position, distance from pavement, unpaved driving distance, slope, elevation, road name, dead end, land manager, score and coordinates
 - [ ] Warnings: surface unknown, restricted access, 4WD only, rough road
-- [ ] Hovering a result highlights its marker (desktop)
-- [ ] Clicking a result zooms to it and opens its popup
-- [ ] A marker's popup repeats the details, with "Open in Google Maps"
-- [ ] Road names are shown as plain text only (anyone can edit them in OpenStreetMap)
+- [x] Hovering a result highlights its marker (desktop)
+- [x] Clicking a result zooms to it and opens its popup
+- [x] A marker's popup repeats the details, with "Open in Google Maps"
+- [x] Road names are shown as plain text only (anyone can edit them in OpenStreetMap)
 
 **Map**
 
-- [ ] Roads coloured by surface: unpaved, unknown, paved
-- [ ] Public land shaded by manager
-- [ ] Dashed outline of the searched area
-- [ ] A dot for every matching point; dots can be hidden, and the choice is remembered
-- [ ] Legend: can be closed, remembers that, starts closed on a phone
-- [ ] Topo and aerial basemaps
-- [ ] Zoom buttons, compass, scale in miles
-- [ ] The map position is in the address, so a view can be bookmarked
+- [x] Roads coloured by surface: unpaved, unknown, paved
+- [x] Public land shaded by manager
+- [x] Dashed outline of the searched area
+- [x] A dot for every matching point; dots can be hidden, and the choice is remembered
+- [x] Legend: can be closed, remembers that, starts closed on a phone
+- [x] Topo and aerial basemaps
+- [x] Zoom buttons, compass, scale in miles
+- [x] The map position is in the address, so a view can be bookmarked
 
 **Around the app**
 
-- [ ] The note that it does not check whether camping is allowed
-- [ ] Phone sheet: minimize, half and full, by drag, tap or keyboard
-- [ ] `npm run search -- west south east north miles` from the terminal
+- [x] The note that it does not check whether camping is allowed
+- [x] Phone sheet: minimize, half and full, by drag, tap or keyboard
+- [x] `npm run search -- west south east north miles` from the terminal
+
+Not ticked: the code for these came over unchanged, but the situations did not come up. Progress and the rough-road warning were seen; a cancelled search, a busy server and the other three warnings were not.
 
 ## Steps
 
@@ -197,6 +199,10 @@ Move code only. Make the sheet and the offline panel independent of what the Sun
 - In `terrain.ts`, build the slope averaging table once instead of twice (saves about 22 MB while analysing, same results).
 
 **Exit:** all 70 tests pass; the same area gives the same top 20 in Campspur and in campdawn; a sun query answers while a search is downloading; every item in the feature checklist is ticked at laptop and phone widths.
+
+**Done on the branch (Dec 31, 2026).** 70 tests pass. On two areas near Flagstaff every candidate and the top 20 are identical to Campspur's. A sun query answered in 0.2 s (elevation already loaded) while a search was downloading. A 12 × 12 mi area downloaded in Camps mode (18 MB) served Sun mode from storage.
+
+Differences from the design: on phones the Camps sheet's half height is 45% of the screen (Sun keeps 55%), so more of the map is searched; a picked spot is placed below the middle there so its popup fits; a link typed while the app is open now switches to its mode.
 
 ### 4. Offline campsite search
 

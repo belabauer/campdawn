@@ -1,17 +1,19 @@
 /**
- * Offline areas panel: download an area around the pin, list stored areas
+ * Offline areas panel: download an area around the pin or the map's middle, list stored areas
  * (outlined on the map), delete them, and show whether the device is online.
  */
 import type { Map as MlMap, GeoJSONSource } from 'maplibre-gl';
 import type { EngineClient } from '../engine/client.ts';
-import { estimateMB } from '../engine/area.ts';
+import { AREA_HALF_KM, estimateMB } from '../engine/area.ts';
 import { deleteArea, listAreas, type AreaMeta } from '../engine/store.ts';
 import { installTip, openHelp } from './help.ts';
+import { M_PER_MILE } from '../engine/geo.ts';
 
 interface Deps {
   map: MlMap;
   client: EngineClient;
   getTarget: () => { lat: number; lon: number } | null;
+  words: () => { button: string; nowhere: string; note: string };
   goTo: (lat: number, lon: number) => void;
   onAreasChanged: () => void;
 }
@@ -32,7 +34,6 @@ export function setupOffline(d: Deps): void {
   window.addEventListener('offline', net);
   net();
 
-  $('area-size').addEventListener('change', updateButton);
   $('area-dl').addEventListener('click', () => void download());
 
   d.map.on('load', () => {
@@ -53,25 +54,26 @@ export function offlineMissing(): string[] {
   return missing;
 }
 
-function updateButton() {
+/** Call when the mode changes, so the button does not wait for the next tick. */
+export function updateButton() {
   const btn = $<HTMLButtonElement>('area-dl');
   const p = deps.getTarget();
-  const half = Number($<HTMLSelectElement>('area-size').value);
   const missing = offlineMissing();
+  const words = deps.words();
+  btn.textContent = words.button;
   btn.disabled = downloading || !p || !navigator.onLine || missing.length > 0;
   if (!downloading) {
     $('area-note').textContent = missing.length
       ? `Offline areas don't work in this browser (it lacks ${missing.join(', ')}). Everything else works while online; a current Chrome, Safari or Firefox supports them.`
       : !navigator.onLine ? 'Downloading needs a network connection.'
-      : !p ? 'Pick a spot on the map first.'
-      : `About ${estimateMB(p.lat, half)} MB: elevation for the area and the land up to 100 km around it, plus the topo map.`;
+      : !p ? words.nowhere
+      : `About ${estimateMB(p.lat, AREA_HALF_KM)} MB for ${side(AREA_HALF_KM)}: elevation for it and the land up to 60 mi around it, plus the topo map. ${words.note}`;
   }
 }
 
 async function download() {
   const p = deps.getTarget();
   if (!p || downloading) return;
-  const half = Number($<HTMLSelectElement>('area-size').value);
   const name = $<HTMLInputElement>('area-name').value.trim() || `${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}`;
   downloading = true;
   updateButton();
@@ -87,7 +89,7 @@ async function download() {
 
   try {
     void refreshAreas();
-    const area = await deps.client.download(p.lat, p.lon, half, name, (m, f) => {
+    const area = await deps.client.download(p.lat, p.lon, AREA_HALF_KM, name, (m, f) => {
       note.textContent = m;
       if (f !== undefined) bar.value = f;
     });
@@ -128,7 +130,7 @@ export async function refreshAreas(): Promise<void> {
         <b></b>
         <span class="badge ${ready ? 'ready' : 'partial'}">${ready ? 'Ready offline' : incomplete ? 'Incomplete' : 'Downloading'}</span>
       </div>
-      <div class="area-meta">${a.halfKm * 2} × ${a.halfKm * 2} km · ${mb(a.bytes)} · ${new Date(a.created).toLocaleDateString()}</div>
+      <div class="area-meta">${side(a.halfKm)} · ${mb(a.bytes)} · ${new Date(a.created).toLocaleDateString()}</div>
       <div class="area-actions">
         <button type="button" class="linkish" data-act="go">Show</button>
         <button type="button" class="linkish" data-act="del">Delete</button>
@@ -165,6 +167,12 @@ export async function refreshAreas(): Promise<void> {
   $('storage').textContent = est?.usage !== undefined
     ? `This app uses ${mb(est.usage)} on this device${persisted ? '; the browser keeps it' : ''}.`
     : '';
+}
+
+/** The size of an area, e.g. "12 × 12 mi". */
+function side(halfKm: number) {
+  const mi = Math.round((halfKm * 2000) / M_PER_MILE);
+  return `${mi} × ${mi} mi`;
 }
 
 function mb(bytes: number) {

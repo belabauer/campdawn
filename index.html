@@ -50,9 +50,13 @@
         <button id="install-banner-close" type="button" class="ib-close" aria-label="Not now">✕</button>
       </div>
       <aside id="panel" aria-label="Sun times">
-        <div id="sheet-handle" class="sheet-handle" aria-hidden="true"><span></span></div>
+        <button id="sheet-handle" class="sheet-handle" type="button" aria-label="Minimize or expand the panel"><span></span></button>
         <header class="bar">
           <h1>campdawn</h1>
+          <div class="mode-switch" role="group" aria-label="Mode">
+            <button type="button" data-mode="sun" aria-pressed="true">Sun</button>
+            <button type="button" data-mode="camps" aria-pressed="false">Camps</button>
+          </div>
         </header>
 
         <div id="update" class="update" data-above-peek hidden>A new version is ready. <button type="button" class="linkish" onclick="location.reload()">Reload</button></div>
@@ -114,26 +118,52 @@
           </section>
         </div>
 
+        <div id="camps-panel" class="mode-panel" hidden>
+          <p id="camps-note" class="camps-note">Finds promising spots on unpaved roads. It does not check whether camping is allowed.</p>
+          <form id="camps-filters" class="camps-filters" aria-label="Filters">
+            <fieldset>
+              <legend>Land</legend>
+              <label><input type="checkbox" name="land" value="USFS" checked> Forest Service</label>
+              <label><input type="checkbox" name="land" value="BLM" checked> BLM</label>
+              <label><input type="checkbox" name="land" value="NPS"> Park Service</label>
+              <label><input type="checkbox" name="land" value="STATE"> State</label>
+              <label><input type="checkbox" name="land" value="OTHER"> Other public</label>
+            </fieldset>
+            <label class="line">At least <input class="input" type="number" name="minPaved" min="0" max="6" step="0.25" value="1" inputmode="decimal"> mi from pavement</label>
+            <label class="line"><input type="checkbox" name="preferFarther"> Prefer farther from pavement</label>
+            <label class="line">At most <input class="input" type="number" name="maxDrive" min="0" step="0.5" placeholder="any" inputmode="decimal"> mi of unpaved driving</label>
+            <label class="line"><input type="checkbox" name="preferDeadEnd"> Prefer dead-end roads</label>
+            <label class="line">Ground slope up to <input class="input" type="number" name="maxSlope" min="1" max="30" step="1" value="5" inputmode="numeric">°</label>
+            <fieldset>
+              <legend>Terrain (none ticked means any)</legend>
+              <label><input type="checkbox" name="terrain" value="ridge"> Ridge</label>
+              <label><input type="checkbox" name="terrain" value="valley"> Valley</label>
+              <label><input type="checkbox" name="terrain" value="flat"> Flat</label>
+              <label><input type="checkbox" name="terrain" value="slope"> Hillside</label>
+            </fieldset>
+          </form>
+          <button id="camps-go" class="btn primary" type="button" data-above-peek disabled>Search this view</button>
+          <p id="camps-status" class="camps-status" role="status" data-above-peek></p>
+          <div id="camps-peek-end"></div>
+          <ol id="camps-results" class="camps-results"></ol>
+        </div>
+
         <section id="offline" class="offline">
           <h2>Offline areas <span id="net" class="net-badge"></span></h2>
           <div class="row">
-            <select id="area-size" class="input" aria-label="Area size">
-              <option value="5">10 × 10 km</option>
-              <option value="10" selected>20 × 20 km</option>
-            </select>
             <input id="area-name" class="input" placeholder="Name (optional)" aria-label="Area name" />
           </div>
           <button id="area-dl" class="btn" type="button">Download area around the pin</button>
           <progress id="area-progress" max="1" hidden></progress>
           <div id="area-note" class="area-note"></div>
           <div id="area-result" class="area-note" role="status"></div>
-          <p id="area-empty" class="area-note">No areas on this device yet. Download the areas for a trip while you still have Wi-Fi; everything then works with no signal.</p>
+          <p id="area-empty" class="area-note">No areas on this device yet. Download the areas for a trip while you still have Wi-Fi; the map and sun times then work with no signal.</p>
           <ul id="area-list" class="area-list"></ul>
           <div id="storage" class="area-note"></div>
         </section>
 
         <footer class="foot">
-          Elevation and basemap: USGS 3DEP and The National Map (public domain). Bare-earth model: trees and buildings are not included.
+          Elevation and maps: USGS 3DEP and The National Map (public domain). Roads and water: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> (ODbL). Land status: BLM. Bare-earth model: trees and buildings are not included.
         </footer>
       </aside>
     </div>
@@ -145,15 +175,24 @@
       </div>
       <div class="help-body">
         <section>
-          <p>When does direct sun actually reach a spot? campdawn works out sunrise and sunset behind the real mountains, ridges and canyon walls around it, next to the usual flat-horizon times. It covers the United States.</p>
+          <p>Two tools on one map, switched at the top of the panel. <b>Sun</b>: when does direct sun actually reach a spot? It works out sunrise and sunset behind the real mountains, ridges and canyon walls around it, next to the usual flat-horizon times. <b>Camps</b>: finds promising dispersed campsites on unpaved roads on US public land. It does not check whether camping is allowed. Both cover the United States.</p>
         </section>
         <section>
-          <h3>Using it</h3>
+          <h3>Sun times</h3>
           <ul>
             <li><b>Tap the map</b> to move the pin, or use <b>my location</b> (the target button). <b>Sun reaches you</b> and <b>Sun leaves you</b> are the times for that spot and date.</li>
             <li>Below the times (on a phone, pull up the panel) is the <b>horizon chart</b>: the skyline in every direction, with the sun's path over it.</li>
             <li><b>Sun overlay</b> (top left) colours the land around the pin: which spots get sun earlier or later than the pin, or how many hours they get. Hatched areas get no direct sun that day. With the overlay on, a tap shows the value there and a button to move the pin.</li>
-            <li><b>Offline areas</b> (the layers button) saves the map and terrain around the pin, so everything works with no signal. Download them at home on Wi-Fi.</li>
+            <li><b>Offline areas</b> (the layers button) saves the map and terrain around the pin (in Camps mode, around the middle of the map), so sun times work with no signal. Campsite search still needs a connection. Download them at home on Wi-Fi.</li>
+          </ul>
+        </section>
+        <section>
+          <h3>Finding campsites</h3>
+          <ul>
+            <li>Move the map and press <b>Search this view</b>. It searches what you can see, up to the middle 12 × 12 mi, and needs a connection.</li>
+            <li>The filters set land manager, distance from pavement, unpaved driving, ground slope and terrain. Changing them updates the results at once.</li>
+            <li>The best 20 spots are numbered on the map and in the list. Tap one for its details and a Google Maps link.</li>
+            <li>Roads and land boundaries can be out of date or wrong. Check the rules, closures and gates for any spot before you go.</li>
           </ul>
         </section>
         <section id="help-install">
@@ -162,7 +201,7 @@
         </section>
         <section>
           <h3>How accurate is it?</h3>
-          <p>The terrain is bare earth: trees and buildings are not included, so in a forest the real sun arrives later and leaves earlier. Elevation and map: USGS 3DEP and The National Map (public domain).</p>
+          <p>The terrain is bare earth: trees and buildings are not included, so in a forest the real sun arrives later and leaves earlier. Elevation and map: USGS 3DEP and The National Map (public domain). Roads and water: © OpenStreetMap contributors (ODbL). Land status: BLM Surface Management Agency.</p>
           <p>Open source: <a href="https://github.com/belabauer/campdawn" target="_blank" rel="noopener">github.com/belabauer/campdawn</a></p>
         </section>
       </div>

@@ -1,4 +1,5 @@
 /** 360° horizon chart: skyline profile with the sun's path for the date drawn over it. */
+import { distance } from '../units.ts';
 import type { Horizon } from '../../engine/horizon.ts';
 import type { DayResult, SunPathPoint } from '../../engine/crossings.ts';
 import { formatTime } from '../../engine/time.ts';
@@ -116,7 +117,7 @@ export function renderHorizonChart(svg: SVGSVGElement, input: ChartInput, readou
     cursor.setAttribute('x1', String(x(az))); cursor.setAttribute('x2', String(x(az)));
     cursor.setAttribute('visibility', 'visible');
     const dist = horizon.distAt(az);
-    const distTxt = Number.isFinite(dist) ? (dist >= 1000 ? `${(dist / 1000).toFixed(1)} km` : `${Math.round(dist)} m`) : 'open horizon';
+    const distTxt = Number.isFinite(dist) ? distance(dist) : 'open horizon';
     const near = path.filter((p) => Math.abs(p.azimuth - az) < 2 && p.elevation > -1);
     const sun = near.length ? ` · sun here at ${formatTime(near[0].t, tz, hour12)} (${near[0].elevation.toFixed(1)}°)` : '';
     readout.textContent = `Azimuth ${az.toFixed(0)}° · skyline ${horizon.angleAt(az).toFixed(1)}° at ${distTxt}${sun}`;

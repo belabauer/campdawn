@@ -123,7 +123,7 @@ export function colourise(inp: ColouriseInput): Colourised {
     if (fromCell === fromCell) {
       ref = fromCell; refLabel = `the pin (${fmt(ref)} on this map)`; centre = `same as pin, ${fmt(ref)}`;
       if (fromQuery === fromQuery && Math.abs(fromQuery - fromCell) > 5) {
-        note = `The pin itself: ${fmt(fromQuery)}. The panel uses 10 m elevation and sees close terrain that this map's coarser cells smooth out.`;
+        note = `The pin itself: ${fmt(fromQuery)}. The panel uses 33 ft elevation and sees close terrain that this map's coarser cells smooth out.`;
       }
     } else if (fromQuery === fromQuery) {
       ref = fromQuery; refLabel = `the pin (${fmt(ref)})`; centre = `same as pin, ${fmt(ref)}`;

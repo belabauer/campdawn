@@ -6,13 +6,15 @@ import { Map as MlMap, NavigationControl, ScaleControl, setWorkerUrl } from 'map
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import sources from '../../config/sources.json' with { type: 'json' };
 import { EngineClient } from '../engine/client.ts';
-import { $ } from './dom.ts';
+import { createCampsMode, savedCampsView } from './camps/panel.ts';
+import { $, readPref, writePref } from './dom.ts';
 import { locationErrorMessage, locationNeedsInstall, openHelp, setupHelp } from './help.ts';
 import { addButtons } from './map-ui.ts';
-import type { AppMode } from './mode.ts';
+import { parseCampsHash } from './link.ts';
+import type { AppMode, ModeId } from './mode.ts';
 import { showError, showProgress } from './notices.ts';
-import { setupOffline, refreshAreas } from './offline.ts';
-import { setSheet, setupSheet } from './sheet.ts';
+import { setupOffline, refreshAreas, updateButton } from './offline.ts';
+import { refreshSheet, setSheet, setupSheet } from './sheet.ts';
 import { createSunMode, EXAMPLE, savedSunView } from './sun/panel.ts';
 import { registerTopoProtocol, TOPO_TILES } from './tiles.ts';
 
@@ -21,7 +23,17 @@ const client = new EngineClient();
 // ---------- Map ----------
 setWorkerUrl(maplibreWorkerUrl);
 registerTopoProtocol();
-const saved = savedSunView();
+
+// The address says which mode; without one, the last mode used.
+const SUN_LINK = /^#-?\d/;
+const campsLink = parseCampsHash(location.hash);
+const initial: ModeId = campsLink ? 'camps' : SUN_LINK.test(location.hash) ? 'sun' : readPref('mode', 'sun') === 'camps' ? 'camps' : 'sun';
+
+/** First visit in Camps mode: forest roads north of Flagstaff. */
+const CAMPS_EXAMPLE = { lat: 35.13, lon: -111.75, zoom: 10.6 };
+const pin = savedSunView();
+const sunView = pin ? { ...pin, zoom: 12 } : { ...EXAMPLE, zoom: 13 };
+const view = initial === 'camps' ? campsLink?.view ?? savedCampsView() ?? CAMPS_EXAMPLE : sunView;
 const map = new MlMap({
   container: 'map',
   style: {
@@ -37,15 +49,63 @@ const map = new MlMap({
     },
     layers: [{ id: 'topo', type: 'raster', source: 'topo' }],
   },
-  center: saved ? [saved.lon, saved.lat] : [EXAMPLE.lon, EXAMPLE.lat],
-  zoom: saved ? 12 : 13,
+  center: [view.lon, view.lat],
+  zoom: view.zoom,
   attributionControl: { compact: true },
 });
-map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
-map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
+// The compass is only shown in Camps mode (style.css).
+map.addControl(new NavigationControl(), 'top-right');
+map.addControl(new ScaleControl({ unit: 'imperial' }), 'bottom-left');
 
 const sun = createSunMode(map, client);
-const active = (): AppMode => sun;
+const camps = createCampsMode(map);
+const modes: Record<ModeId, AppMode> = { sun, camps };
+let current = initial;
+const active = (): AppMode => modes[current];
+
+// ---------- Modes ----------
+/** Show one mode's panel and map controls. */
+function showMode(id: ModeId) {
+  current = id;
+  for (const other of Object.keys(modes) as ModeId[]) {
+    $(`${other}-panel`).hidden = other !== id;
+    document.body.classList.toggle(`mode-${other}`, other === id);
+  }
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === id));
+  $('panel').setAttribute('aria-label', id === 'sun' ? 'Sun times' : 'Campsite search');
+}
+
+function setMode(id: ModeId) {
+  if (id === current) return;
+  active().leave();
+  showProgress(null);
+  showError(null);
+  showMode(id);
+  writePref('mode', id);
+  $('panel').scrollTop = 0;
+  active().enter();
+  refreshSheet();
+  updateButton();
+}
+
+for (const b of document.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
+  b.addEventListener('click', () => setMode(b.dataset.mode as ModeId));
+}
+// A link typed or followed while the app is open.
+addEventListener('hashchange', () => {
+  const hash = location.hash;
+  const link = parseCampsHash(hash);
+  if (link) {
+    setMode('camps');
+    if (link.view) map.jumpTo({ center: [link.view.lon, link.view.lat], zoom: link.view.zoom });
+  } else if (SUN_LINK.test(hash)) {
+    setMode('sun');
+    history.replaceState(null, '', hash); // entering the mode rewrote it
+    sun.start();
+    const to = savedSunView();
+    if (to) map.jumpTo({ center: [to.lon, to.lat] });
+  }
+});
 
 addButtons(map, {
   locate: locateMe,
@@ -86,16 +146,19 @@ function locateMe() {
 }
 
 // ---------- Bottom sheet, offline areas, app updates ----------
-setupSheet(map, () => $('peek-end'));
+showMode(initial);
+setupSheet(map, active);
 setupOffline({
   map, client,
   getTarget: () => active().downloadTarget(),
+  words: () => active().words,
   goTo: (lat, lon) => {
     setSheet('peek');
     map.flyTo({ center: [lon, lat], zoom: Math.max(map.getZoom(), 12) });
     active().goTo(lat, lon);
   },
-  onAreasChanged: () => active().areasChanged(),
+  // Every mode, shown or not: an area downloaded in one serves the other.
+  onAreasChanged: () => { for (const mode of Object.values(modes)) mode.areasChanged(); },
 });
 void refreshAreas();
 
@@ -120,4 +183,6 @@ document.addEventListener('visibilitychange', () => {
 (window as { campdawnReady?: boolean }).campdawnReady = true; // past the start-up check in index.html
 
 // ---------- Start ----------
-sun.start();
+if (initial === 'sun') sun.start();
+else camps.enter();
+refreshSheet();

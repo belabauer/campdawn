@@ -9,6 +9,8 @@ import {
   addDays, formatTime, isoDate, localDayRange, parseIsoDate, timeZoneAt, todayIn, type LocalDate,
 } from '../../engine/time.ts';
 import { $, readPref, writePref } from '../dom.ts';
+import { M_PER_MILE } from '../../engine/geo.ts';
+import { distance, feet } from '../units.ts';
 import type { AppMode, Fix } from '../mode.ts';
 import { showError, showProgress } from '../notices.ts';
 import { peeking, refreshSheet, setSheet } from '../sheet.ts';
@@ -56,10 +58,12 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     overlayMode: readPref('overlayMode', 'off') as OverlayMode,
     overlay: null, overlayKey: null, coloured: null,
   };
+  let loading = false;
   /** The date "Today" meant when the panel was last drawn. */
   let shownToday = '';
 
   const firstVisit = !savedSunView();
+  let active = false;
 
   const markerEl = document.createElement('div');
   markerEl.className = 'pin';
@@ -110,33 +114,40 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     state.tz = timeZoneAt(p.lat, p.lon);
     state.result = null;
     state.flatOnly = false;
-    marker.setLngLat([p.lon, p.lat]).addTo(map);
+    marker.setLngLat([p.lon, p.lat]);
+    if (active) marker.addTo(map);
     closeTapBubble();
     writeHash();
     try { localStorage.setItem('campdawn:last', JSON.stringify({ lat: p.lat, lon: p.lon })); } catch { /* storage unavailable */ }
-    showError(null);
-    showProgress('Loading elevation…');
-    const horizonDone = client.horizon(p.lat, p.lon, EYE_HEIGHT, (m) => showProgress(m));
+    if (active) {
+      showError(null);
+      showProgress('Loading elevation…');
+    }
+    loading = true;
+    const horizonDone = client.horizon(p.lat, p.lon, EYE_HEIGHT, (m) => { if (active) showProgress(m); });
     updateOverlay();
     try {
       state.result = await horizonDone;
-      showProgress(null);
+      loading = false;
+      if (active) showProgress(null);
       render();
     } catch (err) {
       if (err instanceof Error && err.message === 'superseded') return;
-      showProgress(null);
+      loading = false;
+      if (active) showProgress(null);
       if (err instanceof Error && err.message.startsWith('No elevation data')) {
         state.flatOnly = true;
         state.flatReason = err.message.includes('download failed') ? 'network' : 'coverage';
         render();
         return;
       }
-      showError(`Could not compute the horizon: ${err instanceof Error ? err.message : err}`);
+      if (active) showError(`Could not compute the horizon: ${err instanceof Error ? err.message : err}`);
     }
   }
 
   /** Recompute or recolour the overlay for the current point, date and mode. */
   async function updateOverlay() {
+    if (!active) return;
     const p = state.point;
     const status = $('ov-status');
     ovMode.value = state.overlayMode;
@@ -161,6 +172,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
         // The pin or date may have changed while this ran (and a cached overlay been drawn).
         if (overlayKeyNow() !== key) return;
         state.overlay = { key, result };
+        if (!active) return; // drawn when Sun mode comes back
       } catch (err) {
         if (err instanceof Error && err.message === 'superseded') return;
         state.overlayKey = null;
@@ -198,8 +210,8 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     state.coloured = col;
     const draw = () => showOnMap(map, result.overlay, col.canvas, OVERLAY_OPACITY);
     if (map.isStyleLoaded()) draw(); else map.once('load', draw);
-    const km = OVERLAY.displayHalfKm * 2;
-    status.textContent = `${km} × ${km} km around the pin · ${Math.round(result.cellM)} m cells · ${(result.computeMs / 1000).toFixed(1)} s`;
+    const mi = ((OVERLAY.displayHalfKm * 2000) / M_PER_MILE).toFixed(1);
+    status.textContent = `${mi} × ${mi} mi around the pin · ${feet(result.cellM)} cells · ${(result.computeMs / 1000).toFixed(1)} s`;
     legendBar.show(col);
     $('ov-note').textContent = col.legend.note ?? '';
   }
@@ -252,7 +264,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     const crossMs = performance.now() - t0;
 
     const fmt = (t: number) => formatTime(t, state.tz, hour12);
-    $('place').textContent = `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} · ground ${Math.round(h.groundElevation)} m · ${dateLabel(date, today)}`;
+    $('place').textContent = `${p.lat.toFixed(4)}, ${p.lon.toFixed(4)} · ground ${feet(h.groundElevation)} · ${dateLabel(date, today)}`;
     showTime('rise', terr, flat, 'rise');
     showTime('set', terr, flat, 'set');
 
@@ -266,8 +278,8 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     renderHorizonChart($('chart') as unknown as SVGSVGElement, { horizon: h, path, solstices, terrain: terr, tz: state.tz, hour12 }, $('readout'));
     renderHints(terr, p);
 
-    const src = p.source === 'gps' ? `GPS ±${Math.round(p.accuracy ?? 0)} m` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : p.source === 'example' ? 'Example: Yosemite Valley' : 'Link';
-    const tiers = r.tiers.map((t) => `${t.name} ${Math.round(t.cellM)} m${t.fromCache ? ' (cached)' : ''}`).join(', ');
+    const src = p.source === 'gps' ? `GPS ±${feet(p.accuracy ?? 0)}` : p.source === 'map' ? 'Map point' : p.source === 'typed' ? 'Typed coordinates' : p.source === 'example' ? 'Example: Yosemite Valley' : 'Link';
+    const tiers = r.tiers.map((t) => `${t.name} ${feet(t.cellM)}${t.fromCache ? ' (cached)' : ''}`).join(', ');
     const elev = r.area ? `offline area "${r.area}"` : 'USGS 3DEP online';
     $('status').textContent =
       `${src} · ${state.tz} · Elevation: ${elev} (${tiers}) · data ${(r.dataMs / 1000).toFixed(1)} s, horizon ${Math.round(r.horizonMs)} ms, sun ${Math.round(crossMs)} ms`;
@@ -328,7 +340,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       if (t === null) continue;
       const az = sunPosition(t, p.lat, p.lon).azimuth;
       const d = h.distAt(az);
-      if (d < 300) items.push(`Low confidence at ${name}: the skyline there is only ${Math.round(d)} m away. Trees, rocks and small ridges close by are not in the elevation model.`);
+      if (d < 300) items.push(`Low confidence at ${name}: the skyline there is only ${distance(d)} away. Trees, rocks and small ridges close by are not in the elevation model.`);
     }
     if (Math.abs(p.lat) > 55) items.push('High latitude: the sun crosses the horizon at a shallow angle, so small skyline errors shift times by several minutes.');
     if (h.missingFraction > 0.01) items.push(`${(h.missingFraction * 100).toFixed(0)}% of elevation samples were missing (outside USGS coverage) and treated as sea level.`);
@@ -346,13 +358,36 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     return new Date(Date.UTC(d.year, d.month - 1, d.day)).toLocaleDateString(undefined, { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
   }
   function writeHash() {
-    if (!state.point) return;
+    if (!active || !state.point) return;
     const h = `#${state.point.lat.toFixed(5)},${state.point.lon.toFixed(5)}${state.date ? ',' + isoDate(state.date) : ''}`;
     if (location.hash !== h) history.replaceState(null, '', h);
   }
 
   // ---------- What the shell calls ----------
   return {
+    peekHeight: () => $('peek-end').offsetTop + 4,
+    mapAboveSheet: false,
+    words: { button: 'Download area around the pin', nowhere: 'Pick a spot on the map first.', note: '' },
+    enter() {
+      active = true;
+      // No compass in this mode, so leave no rotation behind.
+      if (map.getBearing() !== 0) map.resetNorth();
+      if (!state.point) {
+        history.replaceState(null, '', location.pathname + location.search);
+        return render();
+      }
+      marker.addTo(map);
+      if (loading) { showProgress('Loading elevation…'); writeHash(); updateOverlay(); }
+      else render();
+    },
+    leave() {
+      active = false;
+      marker.remove();
+      closeTapBubble();
+      hideOnMap(map);
+      legendBar.show(null);
+      state.coloured = null;
+    },
     // Mouse: the overlay value under the cursor.
     hover(at: LngLat) {
       const d = state.overlayMode !== 'off' ? state.coloured?.describe(at.lat, at.lng) : null;
@@ -377,7 +412,9 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       render();
       updateOverlay();
     },
+    /** Opening in this mode, or following a link to it: the linked spot, or the example on a first visit. */
     start() {
+      active = true;
       const fromLink = readHash();
       if (fromLink) {
         state.tz = timeZoneAt(fromLink.lat, fromLink.lon);

@@ -1,7 +1,7 @@
 {
   "name": "campdawn",
   "short_name": "campdawn",
-  "description": "When direct sun actually reaches your camp, given the terrain around it.",
+  "description": "Find a campsite on US public land, and see when direct sun actually reaches it.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

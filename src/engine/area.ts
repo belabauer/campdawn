@@ -78,6 +78,9 @@ export function boundsAround(lat: number, lon: number, halfKm: number): AreaBoun
 }
 
 /** Rough download size, for the confirmation line (MB). */
+/** Half the side of a downloaded area: 20 × 20 km, the same as the largest campsite search. */
+export const AREA_HALF_KM = 10;
+
 export function estimateMB(lat: number, halfKm: number): number {
   const tiles = tilesFor(boundsAround(lat, 0, halfKm)).length;
   return Math.round(tiles * 0.02 + halfKm * halfKm * 0.03 + 5);
