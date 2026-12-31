@@ -11,6 +11,7 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "query": "node --experimental-strip-types --no-warnings scripts/query.ts",
+    "search": "node --experimental-strip-types --no-warnings scripts/search.ts",
     "phone": "npm run build && vite preview",
     "icons": "node --experimental-strip-types --no-warnings scripts/make-icons.ts"
   },

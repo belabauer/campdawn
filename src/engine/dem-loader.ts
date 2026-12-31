@@ -5,7 +5,7 @@
 import { BaseClient, BaseResponse, fromCustomClient, type GeoTIFF } from 'geotiff';
 import sources from '../../config/sources.json' with { type: 'json' };
 import { ElevationGrid, type DemTier } from './dem.ts';
-import { DEG, M_PER_DEG_LAT } from './geo.ts';
+import { DEG, M_PER_DEG_LAT, type BBox } from './geo.ts';
 import { MissingFileError, NetworkError, timeoutSignal } from './net.ts';
 
 export interface TierConfig {
@@ -133,15 +133,15 @@ function tierBox(lat: number, lon: number, radiusM: number) {
   return { west: lon - dLon, east: lon + dLon, south: lat - dLat, north: lat + dLat };
 }
 
-export async function loadTier(
-  tier: TierConfig, lat: number, lon: number,
-  onProgress?: (p: LoadProgress) => void,
+/** Read one source at one overview level over a box, mosaicking its 1° tiles into one grid. */
+export async function loadBox(
+  box: BBox, sourceName: string, overview: number,
+  onProgress?: (done: number, total: number) => void,
   signal?: AbortSignal,
-): Promise<{ grid: ElevationGrid; info: Omit<TierInfo, 'fromCache' | 'ms'> }> {
-  const src = (sources.dem as Record<string, { url: string; baseResArcSec: number }>)[tier.source];
-  if (!src) throw new Error(`Unknown DEM source ${tier.source}`);
-  const res = (src.baseResArcSec / 3600) * 2 ** tier.overview; // degrees per pixel
-  const box = tierBox(lat, lon, (tier.radiusKm + tier.reuseMarginKm) * 1000);
+): Promise<{ grid: ElevationGrid; tiles: string[]; missingTiles: string[] }> {
+  const src = (sources.dem as Record<string, { url: string; baseResArcSec: number }>)[sourceName];
+  if (!src) throw new Error(`Unknown DEM source ${sourceName}`);
+  const res = (src.baseResArcSec / 3600) * 2 ** overview; // degrees per pixel
 
   // Output grid aligned to whole pixels of the source raster.
   const west = Math.floor(box.west / res) * res;
@@ -165,7 +165,7 @@ export async function loadTier(
       if (!tiff) { missingTiles.push(name); return; }
       const count = await tiff.getImageCount();
       const im0 = await tiff.getImage(0);
-      const im = await tiff.getImage(Math.min(tier.overview, count - 1));
+      const im = await tiff.getImage(Math.min(overview, count - 1));
       const [ox, oy] = im0.getOrigin();
       const [r0x, r0y] = im0.getResolution();
       const rx = (r0x * im0.getWidth()) / im.getWidth();
@@ -213,16 +213,26 @@ export async function loadTier(
       }
     } finally {
       done++;
-      onProgress?.({ tier: tier.name, tilesDone: done, tilesTotal: jobs.length });
+      onProgress?.(done, jobs.length);
     }
   }));
 
-  const grid = new ElevationGrid(west, north, res, res, width, height, data);
+  return { grid: new ElevationGrid(west, north, res, res, width, height, data), tiles, missingTiles };
+}
+
+export async function loadTier(
+  tier: TierConfig, lat: number, lon: number,
+  onProgress?: (p: LoadProgress) => void,
+  signal?: AbortSignal,
+): Promise<{ grid: ElevationGrid; info: Omit<TierInfo, 'fromCache' | 'ms'> }> {
+  const box = tierBox(lat, lon, (tier.radiusKm + tier.reuseMarginKm) * 1000);
+  const { grid, tiles, missingTiles } = await loadBox(box, tier.source, tier.overview,
+    (done, total) => onProgress?.({ tier: tier.name, tilesDone: done, tilesTotal: total }), signal);
   return {
     grid,
     info: {
       name: tier.name, source: tier.source, cellM: grid.cellSizeM(lat), radiusKm: tier.radiusKm,
-      width, height, tiles, missingTiles,
+      width: grid.width, height: grid.height, tiles, missingTiles,
     },
   };
 }
@@ -232,11 +242,14 @@ export async function loadTier(
  * reason "network": the files could not be downloaded (offline, weak signal).
  */
 export class NoElevationError extends Error {
-  constructor(readonly reason: 'coverage' | 'network') {
+  readonly reason: 'coverage' | 'network';
+
+  constructor(reason: 'coverage' | 'network') {
     super(reason === 'coverage'
       ? 'No elevation data here: outside USGS coverage.'
       : 'No elevation data here: the download failed (weak or no connection).');
     this.name = 'NoElevationError';
+    this.reason = reason;
   }
 }
 
