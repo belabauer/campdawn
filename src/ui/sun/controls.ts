@@ -1,9 +1,10 @@
 /**
  * Sun mode's map controls: the sun-overlay chip, the compact legend bar (tap for
- * the full legend), and the tap bubble that shows the overlay value at a spot
+ * the full legend, × to put it away), and the tap bubble that shows the overlay value at a spot
  * with a "Move pin here" button.
  */
 import { Popup, type Map as MlMap, type LngLat } from 'maplibre-gl';
+import { readPref, writePref } from '../dom.ts';
 import { control, svg } from '../map-ui.ts';
 import { MODE_LABELS, type Colourised, type OverlayMode } from './sun-layer.ts';
 
@@ -25,6 +26,8 @@ export function addOverlayChip(map: MlMap, mode: OverlayMode, onChange: (m: Over
   return sel;
 }
 
+const KEY_HIDDEN = 'sun-key-hidden';
+
 /** Compact legend: one colour bar labelled at its ends (and middle); tap to see every band. */
 export class LegendBar {
   private el = document.createElement('div');
@@ -33,16 +36,22 @@ export class LegendBar {
   private full: HTMLElement;
   private hover: HTMLElement;
 
-  constructor(map: MlMap) {
-    this.el.className = 'maplibregl-ctrl legend-bar';
+  constructor() {
+    this.el.className = 'maplibregl-ctrl color-key';
     this.el.hidden = true;
     this.el.innerHTML = `
-      <button type="button" class="lb-toggle" aria-expanded="false" title="Show all bands">
-        <span class="lb-bar"></span>
-        <span class="lb-labels"><span></span><span></span><span></span></span>
-      </button>
-      <div class="lb-full" hidden></div>
-      <div class="lb-hover"></div>`;
+      <div class="legend-bar">
+        <div class="lb-head">
+          <button type="button" class="lb-toggle" aria-expanded="false" title="Show all bands">
+            <span class="lb-bar"></span>
+            <span class="lb-labels"><span></span><span></span><span></span></span>
+          </button>
+          <button type="button" class="lb-close" aria-label="Hide color key" title="Hide color key">×</button>
+        </div>
+        <div class="lb-full" hidden></div>
+        <div class="lb-hover"></div>
+      </div>
+      <button type="button" class="lb-show">Show color key</button>`;
     this.bar = this.el.querySelector('.lb-bar')!;
     this.labels = this.el.querySelector('.lb-labels')!;
     this.full = this.el.querySelector('.lb-full')!;
@@ -52,7 +61,21 @@ export class LegendBar {
       this.full.hidden = !this.full.hidden;
       toggle.setAttribute('aria-expanded', String(!this.full.hidden));
     };
-    control(map, this.el, 'bottom-left');
+    const box = this.el.querySelector<HTMLElement>('.legend-bar')!;
+    const close = this.el.querySelector<HTMLButtonElement>('.lb-close')!;
+    const reopen = this.el.querySelector<HTMLButtonElement>('.lb-show')!;
+    const set = (hidden: boolean) => {
+      box.hidden = hidden;
+      reopen.hidden = !hidden;
+    };
+    close.onclick = () => { set(true); writePref(KEY_HIDDEN, '1'); reopen.focus(); };
+    reopen.onclick = () => { set(false); writePref(KEY_HIDDEN, ''); close.focus(); };
+    set(readPref(KEY_HIDDEN, '') === '1');
+  }
+
+  /** Top left, below whatever is there already: call once the other top-left controls are on the map. */
+  addTo(map: MlMap): void {
+    control(map, this.el, 'top-left');
   }
 
   show(col: Colourised | null): void {

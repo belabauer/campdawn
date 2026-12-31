@@ -70,6 +70,7 @@ const camps = createCampsMode(map, {
     sun.pinSpot(lat, lon);
   },
 });
+sun.addColorKey(); // last, so it sits under the overlay chip and the basemap switch
 const modes: Record<ModeId, AppMode> = { sun, camps };
 let current = initial;
 const active = (): AppMode => modes[current];

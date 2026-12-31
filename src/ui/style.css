@@ -81,8 +81,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   .camps-legend { z-index: 3; }
   /* What the map has above the credits, less the install banner. */
   body .camps-legend .legend-body { max-height: calc(55dvh - 190px); }
-  /* Leave room beside the sun colour bar for the legend button. */
-  body.has-search .legend-bar { width: min(320px, calc(100vw - 140px)); }
+  .lb-full { max-height: 30dvh; }
   .time-card { padding: 8px 10px; }
   .time-card .big { font-size: 34px; }
 }
@@ -155,8 +154,14 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 .overlay-chip.on { color: var(--accent); }
 .overlay-chip select { font: 600 14px system-ui, -apple-system, sans-serif; color: inherit; background: transparent; border: 0; padding: 8px 6px; outline-offset: 2px; }
 .map-buttons button { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: #333; }
-.legend-bar { background: var(--panel); color: var(--text); border-radius: 10px; box-shadow: 0 1px 5px rgba(0,0,0,0.25); padding: 6px 8px; font-size: 12px; width: min(320px, calc(100vw - 20px)); }
-.lb-toggle { all: unset; display: block; width: 100%; cursor: pointer; }
+/* The sun overlay's color key, in the top left corner; its width leaves the map buttons clear. */
+.legend-bar, .lb-show { background: var(--panel); color: var(--text); border: 0; border-radius: 10px; box-shadow: 0 1px 5px rgba(0,0,0,0.25); font-size: 12px; }
+.legend-bar { padding: 6px 8px; width: min(300px, calc(100vw - 66px)); }
+.lb-show { font-family: inherit; padding: 6px 10px; cursor: pointer; }
+.lb-head { display: flex; align-items: flex-start; gap: 6px; }
+.lb-toggle { all: unset; display: block; flex: 1; min-width: 0; cursor: pointer; }
+.lb-close { all: unset; flex: none; width: 30px; height: 30px; margin: -3px -5px -3px 0; text-align: center; line-height: 28px; font-size: 20px; color: var(--muted); cursor: pointer; }
+.lb-toggle:focus-visible, .lb-close:focus-visible { outline: 2px solid var(--accent); }
 .lb-bar { display: flex; height: 10px; border-radius: 4px; overflow: hidden; }
 .lb-bar span { flex: 1; }
 .lb-labels { display: flex; justify-content: space-between; gap: 6px; color: var(--muted); margin-top: 3px; font-size: 11px; }
@@ -189,6 +194,7 @@ h2 { font-size: 15px; margin: 6px 0 0; }
 body.mode-sun:not(.has-search) .camps-legend { display: none; }
 /* The sun overlay chip and the basemap switch sit side by side. */
 .maplibregl-ctrl-top-left .maplibregl-ctrl { clear: none; }
+.maplibregl-ctrl-top-left .color-key { clear: left; } /* on its own row, below them */
 /* The map credits can wrap to two lines after a search: keep the scale bar above them. */
 body:is(.mode-camps, .has-search) .maplibregl-ctrl-bottom-left { bottom: 40px; }
 .camps-sun { margin: 6px 0; }

@@ -95,7 +95,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
     closeTapBubble();
     updateOverlay();
   });
-  const legendBar = new LegendBar(map);
+  const legendBar = new LegendBar();
   const ovBand = $<HTMLInputElement>('ov-band');
   const ovBandAuto = $<HTMLButtonElement>('ov-band-auto');
   ovBand.max = String(STEPS_MIN.length - 1);
@@ -444,6 +444,7 @@ export function createSunMode(map: MlMap, client: EngineClient) {
       return { ...describeTimes(flat, flat, date, todayIn(state.tz), state.tz), note: 'Flat horizon only: terrain not known here' };
     },
     knownAt,
+    addColorKey: () => legendBar.addTo(map),
     stopMorning: () => client.stopMorning(),
     /** The date in use, as yyyy-mm-dd: today where the spot is, unless one was picked. */
     dateAt: (lat: number, lon: number) => isoDate(state.date ?? todayIn(timeZoneAt(lat, lon))),
